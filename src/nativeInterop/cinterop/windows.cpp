@@ -312,8 +312,10 @@ int pl_present(int id, int mode, double x, double y, double width, double height
         pin->id = id;
         wchar_t title[64];
         swprintf(title, 64, L"Pinleaf · 贴图 %d", id);
+        // Size and map the layered window in one SetWindowPos below. Creating it hidden at
+        // the final size can leave the first move unapplied by Wine's window manager.
         HWND hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, pinClass, title, WS_POPUP,
-            left, top, w, h, nullptr, nullptr, instance, pin);
+            left, top, 1, 1, nullptr, nullptr, instance, pin);
         if (!hwnd) { free(pin); return 0; }
         pin->next = pins;
         pins = pin;

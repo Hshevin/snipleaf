@@ -23,7 +23,8 @@ xdotool getwindowgeometry "$pin"
 test "$(xclip -selection clipboard -o)" = private-guest
 drag 502 220 340 156
 shot wine-pin
-xdotool getwindowgeometry "$pin"
+xdotool getwindowgeometry "$pin" | tee moved
+grep -q "Position: 94,38 " moved
 keys ctrl+c
 wine /host/clipboard.exe
 cp /host/evidence/win-last.png /host/evidence/wine-export.png

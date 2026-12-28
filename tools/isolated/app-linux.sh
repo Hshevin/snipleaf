@@ -31,7 +31,8 @@ xdotool getwindowgeometry "$pin"
 test "$(xclip -selection clipboard -o)" = private-guest
 drag 502 220 340 156
 shot x11-pin
-xdotool getwindowgeometry "$pin"
+xdotool getwindowgeometry "$pin" | tee moved
+grep -q "Position: 94,38 " moved
 keys ctrl+c
 xclip -selection clipboard -t image/png -o > /host/evidence/x11-export.png
 keys equal equal Down Down

@@ -73,6 +73,12 @@ drag 312 172 912 572
 xdotool mousemove 520 280 click 2
 window 'Pinleaf .*贴图 1'
 geometry 600x400
+drag 502 220 340 156
+geometry 600x400
+grep -q 'Position: 150,108 ' position
+drag 340 156 502 220
+geometry 600x400
+grep -q 'Position: 312,172 ' position
 keys 2 3
 shot "$prefix-turn"
 geometry 400x600
@@ -121,6 +127,11 @@ window 'Pinleaf .*贴图 1'
 geometry 400x600
 keys ctrl+c
 inspect_clipboard "$prefix" restored
+xdotool mousemove --window "$target" 120 128 click --repeat 2 --delay 85 1
+no_pin
+keys ctrl+alt+v
+window 'Pinleaf .*贴图 1'
+geometry 400x600
 keys shift+Escape
 no_pin
 next_capture
