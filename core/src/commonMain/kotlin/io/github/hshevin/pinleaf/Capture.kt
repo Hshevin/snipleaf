@@ -1,0 +1,179 @@
+package io.github.hshevin.pinleaf
+
+import io.github.hshevin.marki.*
+
+sealed interface CaptureResult {
+    /** Ownership of this independent physical-pixel image passes to the recipient. Call image.close(). */
+    class Confirmed(val image: RasterImage) : CaptureResult
+    data object Cancelled : CaptureResult
+    class PermissionDenied(val message: String) : CaptureResult
+    class Unavailable(val message: String) : CaptureResult
+    class Failed(val message: String) : CaptureResult
+}
+
+fun interface CaptureSession {
+    /** UI thread. Safe before the first frame, during editing and after terminal delivery. */
+    fun cancel()
+}
+
+/**
+ * Call from a user action on the host UI thread. Continue running that same application loop.
+ * A non-null [frozen] is consumed immediately, even for rejection, and disables system capture.
+ * One callback follows dismissal on the UI thread. There is no global hotkey, clipboard or file IO.
+ */
+fun captureRegion(
+    confirmLabel: String = "确认",
+    frozen: RasterImage? = null,
+    onResult: (CaptureResult) -> Unit,
+): CaptureSession = launchCapture(confirmLabel.trim().ifEmpty { "确认" }, frozen, null, onResult)
+
+/** Explicit opt-in for the standalone product. A save/copy failure keeps the live selection. */
+class DesktopTools(
+    val save: (RasterImage) -> Boolean,
+    val copy: (RasterImage) -> Boolean,
+) {
+    var style = Style()
+    /** Only set for a pin. In native desktop units, y increasing downwards. */
+    var placement: Rect? = null
+        internal set
+}
+
+fun captureForDesktop(tools: DesktopTools, onResult: (CaptureResult) -> Unit): CaptureSession =
+    launchCapture(null, null, tools, onResult)
+
+private fun launchCapture(
+    label: String?, frozen: RasterImage?, tools: DesktopTools?, onResult: (CaptureResult) -> Unit,
+): CaptureSession {
+    MainLoop.start()
+    return CaptureRun(label, frozen, tools, nativeOverlay(), onResult, MainLoop::post).also { it.start() }
+}
+
+internal interface OverlayHost {
+    fun begin(run: CaptureRun, synthetic: Boolean)
+    fun end()
+    fun invalidate()
+    fun input(at: Pt, size: Double)
+    fun visible(value: Boolean)
+}
+internal expect fun nativeOverlay(): OverlayHost
+
+internal class CaptureRun(
+    private val label: String?,
+    private var frozen: RasterImage?,
+    private val tools: DesktopTools?,
+    private val host: OverlayHost,
+    private var callback: ((CaptureResult) -> Unit)?,
+    private val post: (() -> Unit) -> Unit,
+) : CaptureSession {
+    private var editor: Editor? = null
+    private var origin = Pt.ZERO
+    private var scale = 1.0
+    private var terminal: CaptureResult? = null
+    private var opened = false
+    private var submitting = false
+    val active get() = terminal == null && callback != null
+
+    fun start() {
+        post {
+            if (active) {
+                try {
+                    if (frozen?.isClosed == true) fail(CaptureResult.Failed("测试图像已关闭。"))
+                    else {
+                        opened = true
+                        host.begin(this, frozen != null)
+                    }
+                } catch (_: Throwable) { fail(CaptureResult.Failed("无法打开截图窗口。")) }
+            }
+        }
+    }
+
+    fun ready(width: Double, height: Double, origin: Pt, scale: Double, source: () -> RasterImage): Boolean {
+        if (!active || editor != null) return false
+        require(width > 0 && height > 0 && scale > 0)
+        val image = frozen ?: source()
+        frozen = null
+        this.origin = origin
+        this.scale = scale
+        try { editor = Editor(image, width, height, tools?.style ?: Style(), label) }
+        catch (error: Throwable) { image.close(); throw error }
+        tools?.placement = null
+        return true
+    }
+
+    fun paint(canvas: Canvas, width: Double, height: Double) {
+        editor?.let { it.resize(width, height); it.paint(canvas) }
+    }
+
+    fun event(action: (Editor) -> Effect): Cursor {
+        val e = editor ?: return Cursor.ARROW
+        if (submitting || !active) return Cursor.ARROW
+        when (val effect = action(e)) {
+            Effect.None -> Unit
+            Effect.Cancel -> cancel()
+            is Effect.Input -> host.input(effect.at, effect.size)
+            else -> submit(e, effect)
+        }
+        if (active) host.invalidate()
+        return if (active) e.cursor() else Cursor.ARROW
+    }
+
+    private fun submit(e: Editor, effect: Effect) {
+        if (tools == null && effect != Effect.Copy) return
+        submitting = true
+        val result = e.result()
+        var handedOff = false
+        try {
+            val accepted = when {
+                tools == null -> true
+                effect == Effect.Pin -> {
+                    val r = checkNotNull(e.selection)
+                    tools.placement = Rect(origin.x + scale * r.x, origin.y + scale * r.y, r.w * scale, r.h * scale)
+                    true
+                }
+                else -> {
+                    host.visible(false)
+                    val ok = if (effect == Effect.Save) tools.save(result) else tools.copy(result)
+                    if (active && !ok) host.visible(true)
+                    ok
+                }
+            }
+            if (accepted && active) {
+                handedOff = true
+                finish(CaptureResult.Confirmed(result))
+            }
+        } finally {
+            if (!handedOff) result.close()
+            submitting = false
+        }
+    }
+
+    fun fail(reason: CaptureResult) {
+        require(reason !is CaptureResult.Confirmed)
+        if (active) finish(reason)
+    }
+
+    override fun cancel() {
+        if (callback == null) return
+        if (active) finish(CaptureResult.Cancelled)
+        else if (terminal is CaptureResult.Confirmed) {
+            (terminal as CaptureResult.Confirmed).image.close()
+            terminal = CaptureResult.Cancelled
+        }
+    }
+
+    private fun finish(result: CaptureResult) {
+        terminal = result // Reject re-entrant native close and any late producer callback.
+        if (opened) host.end()
+        editor?.let { tools?.style = it.style; it.close() }
+        editor = null
+        frozen?.close()
+        frozen = null
+        post {
+            val completed = callback
+            val value = checkNotNull(terminal)
+            callback = null
+            terminal = null
+            completed?.invoke(value)
+        }
+    }
+}

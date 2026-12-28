@@ -1,0 +1,118 @@
+package io.github.hshevin.pinleaf
+
+import io.github.hshevin.marki.Pt
+import io.github.hshevin.marki.Rect
+import io.github.hshevin.marki.Rgba
+import kotlin.math.*
+
+enum class Action(val label: String, val key: String, val shortcut: String = key.uppercase()) {
+    MOVE("移动选区", "v"), BOX("矩形", "r"), ARROW("箭头", "a"), BRUSH("画笔", "b"), TEXT("文字", "t"),
+    MOSAIC("马赛克", "m"), STYLE("颜色与粗细", "i"), UNDO("撤销", "z", "Z"), REDO("重做", "y", "Y"),
+    PIN("贴到桌面", "p"), SAVE("另存为 PNG", "s"), CANCEL("取消", "escape", "Esc"), COPY("复制", "enter", "Enter");
+
+    val tool get() = this <= MOSAIC
+    val group get() = when (this) {
+        MOVE, BOX, ARROW, BRUSH, TEXT, MOSAIC, STYLE -> 0
+        UNDO, REDO -> 1
+        else -> 2
+    }
+}
+
+val colors = listOf(
+    Rgba(255, 84, 86), Rgba(255, 183, 48), Rgba(22, 196, 135),
+    Rgba(57, 146, 255), Rgba(255, 255, 255), Rgba(22, 28, 36),
+)
+val colorLabels = listOf("珊瑚红", "琥珀黄", "薄荷绿", "天蓝", "白色", "墨黑")
+val weights = listOf(2.0, 4.0, 7.0)
+
+sealed interface Button {
+    data class Command(val item: Action) : Button
+    data class Color(val index: Int) : Button
+    data class Weight(val index: Int) : Button
+}
+data class Cell(val button: Button, val box: Rect)
+
+class Toolbar(val frame: Rect, val palette: Rect?, val cells: List<Cell>, val dividers: List<Rect>) {
+    fun hit(p: Pt) = cells.firstOrNull { it.box.contains(p) }?.button
+    fun covers(p: Pt) = frame.contains(p) || palette?.contains(p) == true
+    fun box(item: Action) = cells.first { it.button == Button.Command(item) }.box
+
+    companion object {
+        private const val PAD = 6.0
+        private const val STEP = 34.0
+        private const val GAP = 10.0
+        private const val SEPARATOR = 10.0
+
+        fun layout(view: Rect, crop: Rect, open: Boolean, confirmLabel: String? = null): Toolbar {
+            val items = if (confirmLabel == null) Action.entries else Action.entries.filter { it != Action.PIN && it != Action.SAVE }
+            val extra = if (confirmLabel == null) 26.0 else (confirmLabel.length * 13.0 + 3).coerceIn(26.0, 116.0)
+            val safe = view.outset(-min(8.0, min(view.w, view.h) * .025))
+            val rows = mutableListOf<MutableList<Action>>()
+            var row = mutableListOf<Action>()
+            fun width(row: List<Action>, step: Double = STEP) =
+                row.size * step + row.zipWithNext().count { (a, b) -> a.group != b.group } * SEPARATOR +
+                    if (Action.COPY in row) extra else 0.0
+            // At a narrow edge keep the output group together whenever space permits.
+            for ((index, item) in items.withIndex()) {
+                val rest = items.drop(index)
+                val keepTogether = (item == Action.PIN || item == Action.UNDO) && width(rest) <= safe.w - 2 * PAD
+                val addition = if (keepTogether) rest else listOf(item)
+                if (row.isNotEmpty() && width(row + addition) > safe.w - 2 * PAD) {
+                    rows += row
+                    row = mutableListOf()
+                }
+                row += item
+            }
+            rows += row
+            val step = min(STEP, max(1.0, (safe.h - PAD * 2) / rows.size))
+            val content = min(safe.w, rows.maxOf { width(it, step) } + PAD * 2)
+            val height = rows.size * step + 2 * PAD
+            val x = crop.right - content
+            val y = when {
+                crop.bottom + GAP + height <= safe.bottom -> crop.bottom + GAP
+                crop.top - GAP - height >= safe.top -> crop.top - GAP - height
+                crop.right + content + GAP <= safe.right || crop.left - GAP - content >= safe.left -> crop.top
+                else -> safe.bottom - height
+            }
+            val beside = y == crop.top && y + height > crop.top
+            val left = when {
+                beside && crop.right + GAP + content <= safe.right -> crop.right + GAP
+                beside && crop.left - GAP - content >= safe.left -> crop.left - GAP - content
+                else -> x
+            }
+            val frame = Rect(left, y, content, height).inside(safe)
+            val cells = mutableListOf<Cell>()
+            val dividers = mutableListOf<Rect>()
+            for ((i, items) in rows.withIndex()) {
+                var cursor = frame.right - PAD - width(items, step)
+                val top = frame.y + PAD + i * step
+                for ((j, item) in items.withIndex()) {
+                    if (j > 0 && items[j - 1].group != item.group) {
+                        dividers += Rect(cursor + 4.5, top + 8, 1.0, step - 16)
+                        cursor += SEPARATOR
+                    }
+                    val w = step + if (item == Action.COPY) extra else 0.0
+                    cells += Cell(Button.Command(item), Rect(cursor, top, w, step))
+                    cursor += w
+                }
+            }
+            val palette = if (!open) null else {
+                val count = colors.size + weights.size
+                val slot = min(30.0, (safe.w - 2 * PAD - SEPARATOR) / count)
+                val pw = slot * count + 2 * PAD + SEPARATOR
+                val ph = 42.0
+                val anchor = cells.first { it.button == Button.Command(Action.STYLE) }.box.centerX
+                val above = frame.top - ph - 6
+                val below = frame.bottom + 6
+                val py = if (below + ph > safe.bottom || frame.bottom < crop.top && above >= safe.top) above else below
+                val box = Rect(anchor - pw / 2, py, pw, ph).inside(safe)
+                for (i in colors.indices) cells += Cell(Button.Color(i), Rect(box.x + PAD + slot * i, box.y + 4, slot, ph - 8))
+                val end = box.x + PAD + colors.size * slot
+                dividers += Rect(end + 4.5, box.y + 11, 1.0, 20.0)
+                for (i in weights.indices) cells += Cell(Button.Weight(i), Rect(end + SEPARATOR + slot * i, box.y + 4, slot, ph - 8))
+                box
+            }
+            return Toolbar(frame, palette, cells, dividers)
+        }
+    }
+}

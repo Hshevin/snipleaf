@@ -1,0 +1,6 @@
+/gradlew text eol=lf
+/gradlew.bat text eol=crlf
+/marki text eol=lf
+/marki.cmd text eol=crlf
+*.sh text eol=lf
+*.jar binary

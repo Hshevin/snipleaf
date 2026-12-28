@@ -1,0 +1,6 @@
+package = io.github.hshevin.pinleaf.platform
+headers = region.h
+headerFilter = region.h
+linkerOpts.osx = -framework ScreenCaptureKit -framework AppKit
+linkerOpts.linux = -lgio-2.0
+linkerOpts.mingw = -lwtsapi32
