@@ -10,3 +10,5 @@ local.properties
 
 .deps/
 dist/
+__pycache__/
+*.pyc

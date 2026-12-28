@@ -554,7 +554,8 @@ static void tray_changed(GObject *object, GParamSpec *spec, gpointer data) {
 }
 static void remote(GSimpleAction *a, GVariant *variant, gpointer data) {
     (void)a; (void)data;
-    command(g_variant_get_int32(variant), FALSE);
+    int operation = g_variant_get_int32(variant);
+    if (operation == CAPTURE || operation == PASTE || operation == MENU) command(operation, FALSE);
 }
 
 int pl_run(int start, LeafCallback callback) {

@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Run the native tests on controlled images, optionally link the other targets and inspect local packages."""
+import argparse
+import hashlib
+import os
+import plistlib
+import subprocess
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+
+from native import MARKI, REVISION, ROOT, TARGETS, VERSION, binary, current, gradle, options, suffix
+
+
+def require(value, message):
+    if not value:
+        raise SystemExit(message)
+
+
+def check_archives(targets):
+    dist = ROOT / "dist"
+    for target in targets:
+        label = TARGETS[target][1]
+        name = f"Pinleaf-{VERSION}-{label}" + (".tar.gz" if target == "linux" else ".zip")
+        unsigned = dist / name
+        hexdigest = hashlib.sha256(unsigned.read_bytes()).hexdigest()
+        require((dist / (name + ".sha256")).read_text().strip() == f"{hexdigest}  {name}", f"Bad digest {name}")
+        apple = target == "macos"
+        folder = dist / ("Pinleaf.app" if apple else "Pinleaf-" + label)
+        contents = folder / "Contents/Resources" if apple else folder
+        expected = {(folder.name if apple else "Pinleaf") + "/" + f.relative_to(folder).as_posix(): f.read_bytes()
+                    for f in folder.rglob("*") if f.is_file() and f.name != ".DS_Store"}
+        if target == "linux":
+            with tarfile.open(unsigned) as archive:
+                found = {member.name: archive.extractfile(member).read() for member in archive if member.isfile()}
+                require(archive.getmember("Pinleaf/pinleaf").mode & 0o111, "Missing execute bit")
+                require(found["Pinleaf/pinleaf"][:5] == b"\x7fELF\x02", "Missing 64-bit ELF")
+        else:
+            with zipfile.ZipFile(unsigned) as archive:
+                require(archive.testzip() is None, f"Corrupt ZIP {name}")
+                found = {item.filename: archive.read(item) for item in archive.infolist() if not item.is_dir()}
+            if target == "windows":
+                exe = found["Pinleaf/Pinleaf.exe"]
+                pe = int.from_bytes(exe[60:64], "little")
+                require(exe[pe:pe + 6] == b"PE\0\0d\x86", "Expected an x64 PE")
+                require(exe[pe + 92:pe + 94] == b"\x02\x00", "Expected a GUI subsystem executable")
+                require(b"PerMonitorV2" in exe and "Pinleaf.exe".encode("utf-16le") in exe,
+                        "Missing application manifest or version resource")
+            if apple:
+                info = plistlib.loads(found["Pinleaf.app/Contents/Info.plist"])
+                require(info["LSUIElement"] and info["CFBundleIdentifier"] == "io.github.hshevin.pinleaf",
+                        "Invalid menu bar bundle")
+                require(info["CFBundleShortVersionString"] == VERSION, "Invalid bundle version")
+                if current() == "macos":
+                    with tempfile.TemporaryDirectory(dir=ROOT / "tmp") as unpacked:
+                        subprocess.run(["ditto", "-x", "-k", unsigned, unpacked], check=True)
+                        bundle = Path(unpacked) / "Pinleaf.app"
+                        subprocess.run(["codesign", "--verify", "--deep", "--strict", bundle], check=True)
+                        # This entry returns before any AppKit, hotkey or clipboard setup.
+                        subprocess.run([bundle / "Contents/MacOS/Pinleaf", "--help"], check=True)
+        require(expected == found, f"Package differs from staged tree {name}")
+        require((contents / "licenses/marki.lock").read_text().strip() == REVISION, "Wrong MarkI lock")
+        for doc in ("QUICKSTART.md", "THIRD_PARTY.md"):
+            require((contents / doc).read_bytes() == (ROOT / doc).read_bytes(), f"Outdated {doc}")
+        for upstream in ("LICENSE", "LICENSE-XNotes", "licenses/Rhenium-Desktop"):
+            require((contents / "licenses" / f"MarkI-{Path(upstream).name}.txt").read_bytes() ==
+                    (MARKI / upstream).read_bytes(), "MarkI notice differs")
+        require(not any("pdfium" in path.lower() or "/tmp/" in path for path in found), "Unexpected dependency")
+        print(f"Verified {name}  {hexdigest}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    options(parser)
+    parser.add_argument("--all", action="store_true", help="Also link (but do not run) the two cross targets")
+    parser.add_argument("--archives", action="store_true", help="Verify existing dist/ archives")
+    parser.add_argument("--archives-only", action="store_true", help="Skip compilation, verify archives only")
+    args = parser.parse_args()
+    host = current()
+    targets = list(TARGETS) if args.all else [host]
+    if not args.archives_only:
+        if args.all and host != "linux" and not args.linux_sysroot:
+            parser.error("Provide --linux-sysroot for a cross build")
+        tests = ["linkDebugTest" + suffix(t) for t in targets]
+        gradle(args, *[":core:" + name for name in tests], *tests)
+        out = ROOT / "tmp/checks"
+        out.mkdir(parents=True, exist_ok=True)
+        icons = ROOT / "tmp/assets"
+        icons.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ, PINLEAF_CHECKS=str(out), PINLEAF_ICONS=str(icons))
+        for core in (True, False):
+            subprocess.run([binary(host, test=True, core=core)], cwd=ROOT, env=env, check=True)
+        gradle(args, "-p", "examples/consumer", f"-PmarkiSource={MARKI}",
+               *["linkDebugExecutable" + suffix(t) for t in targets])
+        if host == "macos":
+            # This isolated test build refuses all system capture and keeps its panels offscreen.
+            gradle(args, "-p", "core", f"-PmarkiSource={MARKI}", "-PverifyHiddenMac=true",
+                   "linkDebugTestMacosArm64")
+            (out / "appkit-confirmed.png").unlink(missing_ok=True)
+            subprocess.run([binary(host, test=True, core=True), "--ktest_filter=io.github.hshevin.pinleaf.HiddenOverlayTest.*"],
+                           env=env, cwd=ROOT, check=True)
+            require((out / "appkit-confirmed.png").exists(), "AppKit integration test did not run")
+            # Restore the normal library for subsequent manual test runs.
+            gradle(args, ":core:linkDebugTestMacosArm64")
+    if args.archives or args.archives_only:
+        check_archives(targets)
+
+
+if __name__ == "__main__":
+    main()

@@ -12,9 +12,18 @@ static int verifyHiddenWindows(void) {
             pixels[pos + 2] = 33;
             pixels[pos + 3] = 255;
         }
-        if (![statusIcon() isTemplate]) return 2;
+        NSImage *icon = statusIcon();
+        if (!icon.isTemplate || icon.representations.count != 2) return 2;
+        NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Pinleaf"];
+        menu.autoenablesItems = NO;
+        [app menuNeedsUpdate:menu];
+        if (menu.numberOfItems != 10 || ![menu.itemArray[2].title containsString:@"⌃⌥A"] ||
+            ![menu.itemArray[3].title containsString:@"⌃⌥V"] || menu.itemArray[4].isEnabled ||
+            menu.itemArray[6].submenu.numberOfItems != 6) return 14;
         if (!pl_copy(pixels, 360, 160)) return 3;
         if (!fromBoard() || !fromBoard() || app.windows.count != 2) return 4;
+        [app menuNeedsUpdate:menu];
+        if (!menu.itemArray[4].isEnabled || ![menu.itemArray[4].title containsString:@"2"]) return 15;
         LeafPanel *one = app.windows[@1], *two = app.windows[@2];
         if (!one || !two || one.visible || two.visible || one.level != NSFloatingWindowLevel) return 5;
         NSRect initial = one.frame;

@@ -547,7 +547,10 @@ static LRESULT CALLBACK hostProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
 
 int pl_run(int start, LeafCallback callback) {
     dispatchLeaf = callback;
-    auto dpi = (BOOL(WINAPI *)(HANDLE))GetProcAddress(GetModuleHandleW(L"user32"), "SetProcessDpiAwarenessContext");
+    BOOL (WINAPI *dpi)(HANDLE) = nullptr;
+    FARPROC address = GetProcAddress(GetModuleHandleW(L"user32"), "SetProcessDpiAwarenessContext");
+    static_assert(sizeof dpi == sizeof address);
+    memcpy(&dpi, &address, sizeof dpi);
     if (dpi) dpi((HANDLE)-4); else SetProcessDPIAware();
     HWND other = FindWindowW(hostClass, nullptr);
     if (other) {

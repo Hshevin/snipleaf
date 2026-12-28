@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=Pinleaf
+Comment=Capture a region and pin images to your desktop
+Comment[zh_CN]=区域截图、标注和桌面贴图
+Exec=pinleaf
+Icon=io.github.hshevin.pinleaf
+Terminal=false
+Categories=Utility;Graphics;
+StartupNotify=false
+Actions=Capture;Paste;
+
+[Desktop Action Capture]
+Name=Capture region
+Name[zh_CN]=区域截图
+Exec=pinleaf --capture
+
+[Desktop Action Paste]
+Name=Pin clipboard image
+Name[zh_CN]=从剪贴板贴图
+Exec=pinleaf --paste

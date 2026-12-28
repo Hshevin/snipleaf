@@ -376,6 +376,7 @@ static OSStatus hotkey(EventHandlerCallRef next, EventRef event, void *unused) {
     InstallApplicationEventHandler(hotkey, 1, &type, NULL, &handler);
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
     configure((int)[prefs integerForKey:@"shortcutPair"]);
+    [self menuNeedsUpdate:menu];
     NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
     for (NSString *name in @[NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceScreensDidSleepNotification,
                               NSWorkspaceWillSleepNotification])
