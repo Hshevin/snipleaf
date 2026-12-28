@@ -61,6 +61,12 @@ class Viewport(val pixels: Crop, val bounds: Rect) {
         round((p.x - image.x) / ratio).coerceIn(0.0, pixels.r.toDouble()),
         round((p.y - image.y) / ratio).coerceIn(0.0, pixels.b.toDouble()),
     )
+    // The mouse stops on the last addressable pixel, one step short of a half-open bound.
+    // Snap crop edges only. Do not offset magnifier samples, strokes or whole-crop movement.
+    internal fun boundary(p: Pt, raw: Pt) = Pt(
+        if (p.x >= bounds.right - 1.0) pixels.r.toDouble() else raw.x,
+        if (p.y >= bounds.bottom - 1.0) pixels.b.toDouble() else raw.y,
+    )
     fun point(p: Pt) = image.topLeft + p * ratio
 }
 

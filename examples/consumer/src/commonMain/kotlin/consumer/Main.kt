@@ -21,8 +21,8 @@ fun main(args: Array<String>) {
     var closed = false
     var completed = 0
     val count = if ("--twice" in args) 2 else 1
-    MainLoop.start()
     runWindow(theme.options("io.github.hshevin.pinleaf.consumer", "Pinleaf Consumer", width = 480, height = 320)) { window ->
+        MainLoop.start() // The host establishes per-monitor DPI awareness before any dispatcher HWND.
         var status = "未截屏"
         fun capture(inject: Boolean) {
             if (pending != null || closed) return

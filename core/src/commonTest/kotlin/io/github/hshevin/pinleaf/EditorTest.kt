@@ -22,6 +22,25 @@ internal fun Editor.drag(from: Pt, to: Pt) {
 }
 
 class EditorTest {
+    @Test fun lastPointerPositionIncludesFarScreenEdges() {
+        for (scale in listOf(1.0, 1.25, 1.5, 2.0)) {
+            val last = Pt(640 / scale - 1, 360 / scale - 1)
+            Editor(pattern(640, 360), 640 / scale, 360 / scale).use { e ->
+                e.drag(last, Pt.ZERO)
+                assertEquals(e.extent, e.crop)
+                assertTrue(e.view.pixel(last).x < 640)
+                e.key("left", Mods(primary = true))
+                e.key("up", Mods(primary = true))
+                assertEquals(Crop(0, 0, 639, 359), e.crop)
+                e.drag(Pt(639.0, 359.0) / scale, Pt(453.0, 252.0) / scale)
+                assertTrue(e.crop!!.r < 639 && e.crop!!.b < 359)
+                e.drag(Pt(e.selection!!.right, e.selection!!.bottom), last)
+                assertEquals(e.extent, e.crop)
+                e.result().use { assertContentEquals(e.source.copyRgba(), it.copyRgba()) }
+            }
+        }
+    }
+
     @Test fun reverseAndFractional() {
         for (scale in listOf(1.0, 1.25, 1.5, 2.0)) {
             Editor(pattern(640, 360), 640 / scale, 360 / scale).use { e ->
@@ -190,4 +209,89 @@ class EditorTest {
         }
     }
 
+    @Test fun mosaicNeverSamplesBeyondFinalCrop() {
+        val inside = Rgba(44, 140, 237)
+        val source = offscreen(700, 400) {
+            it.fill(Rect(0.0, 0.0, 700.0, 400.0), Rgba(234, 18, 66))
+            it.fill(Rect(83.0, 61.0, 279.0, 158.0), inside)
+        }
+        Editor(source, 700.0, 400.0).use { e ->
+            e.drag(Pt(10.0, 10.0), Pt(465.0, 267.0))
+            e.key("m")
+            e.drag(Pt(20.0, 20.0), Pt(450.0, 235.0))
+            e.result().close() // Populate full-cell caches that include the red perimeter.
+            e.drag(Pt(10.0, 10.0), Pt(83.0, 61.0))
+            e.drag(Pt(465.0, 267.0), Pt(362.0, 219.0))
+            assertEquals(Crop(83, 61, 362, 219), e.crop)
+            e.result().use { out ->
+                for (y in 0 until out.height) for (x in 0 until out.width) {
+                    val color = out.pixel(x, y)
+                    if (color != inside) fail("Unexpected sample at $x,$y ($color)")
+                }
+            }
+        }
+    }
+
+    @Test fun eachHandleAtRetinaScaleAndUndoAfterReselect() {
+        Editor(pattern(1200, 800), 600.0, 400.0).use { e ->
+            val start = Pt(105.0, 70.0)
+            val end = Pt(508.0, 261.0)
+            val original = Crop(210, 140, 1016, 522)
+            e.drag(start, end)
+            for (edge in Edge.entries) {
+                val handle = edge.anchor(e.selection!!)
+                e.move(handle)
+                assertEquals(edge.cursor, e.cursor())
+                val to = handle + Pt(6.5, 5.5)
+                e.drag(handle, to)
+                assertEquals(original.resize(edge, 13, 11, e.extent), e.crop, edge.name)
+                val updated = edge.anchor(e.selection!!)
+                e.drag(updated, handle)
+                assertEquals(original, e.crop)
+            }
+            e.key("r")
+            e.drag(Pt(180.0, 90.0), Pt(280.0, 149.0))
+            assertTrue(e.canUndo)
+            e.down(Pt(23.0, 50.0))
+            e.move(Pt(404.0, 228.0))
+            assertTrue(e.marks.isEmpty())
+            e.interrupt()
+            assertEquals(1, e.marks.size)
+            e.drag(Pt(23.0, 50.0), Pt(404.0, 228.0))
+            assertTrue(e.marks.isEmpty())
+            assertFalse(e.canRedo || e.canUndo)
+        }
+    }
+
+    @Test fun tabHidingAndColorNeverChangeTheUnderlyingImage() {
+        Editor(pattern(600, 400), 600.0, 400.0).use { e ->
+            e.key("a", Mods(primary = true))
+            val image = e.result().use { it.copyRgba() }
+            e.key("i")
+            e.key("4")
+            e.key("]")
+            e.key("h")
+            assertNull(e.toolbar)
+            assertEquals(Style(3, 1), e.style)
+            assertContentEquals(image, e.result().use { it.copyRgba() })
+            e.key("tab", Mods(shift = true))
+            assertEquals(Button.Command(Action.COPY), e.keyboard)
+            assertEquals(Effect.Copy, e.key("space"))
+        }
+    }
+
+    @Test fun hiddenHandlesDoNotInterceptCornerInk() {
+        Editor(pattern(600, 400), 600.0, 400.0).use { e ->
+            e.drag(Pt(44.0, 42.0), Pt(472.0, 288.0))
+            val original = e.crop
+            e.key("b")
+            e.key("h")
+            e.drag(Pt(45.0, 43.0), Pt(110.0, 85.0))
+            assertEquals(original, e.crop)
+            assertIs<Mark.Brush>(e.marks.single())
+            e.key("h")
+            e.drag(Pt(44.0, 42.0), Pt(70.0, 59.0))
+            assertEquals(Crop(70, 59, 472, 288), e.crop)
+        }
+    }
 }

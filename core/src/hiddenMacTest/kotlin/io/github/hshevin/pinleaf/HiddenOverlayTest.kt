@@ -3,6 +3,7 @@
 package io.github.hshevin.pinleaf
 
 import io.github.hshevin.marki.*
+import io.github.hshevin.pinleaf.platform.pinleaf_test_next_cgimage
 import kotlinx.cinterop.*
 import platform.AppKit.*
 import platform.Foundation.*
@@ -100,5 +101,71 @@ class HiddenOverlayTest {
         pump()
         assertIs<CaptureResult.PermissionDenied>(events[1])
         assertEquals(2, events.size)
+    }
+
+    @Test fun cgImageConversionAndDoubleClickPreserveEveryPixel() {
+        pinleaf_test_next_cgimage()
+        val events = mutableListOf<CaptureResult>()
+        captureRegion { events += it }
+        pump()
+        val panel = app.windows.filterIsInstance<NSPanel>().single { it.title == "Pinleaf · 截图" && it.delegate != null }
+        assertFalse(panel.visible)
+        val view = assertNotNull(panel.contentView)
+        view.mouse(NSEventTypeLeftMouseDown, 128.0, 51.0)
+        view.mouse(NSEventTypeLeftMouseUp, 504.0, 310.0)
+        view.mouse(NSEventTypeLeftMouseDown, 203.0, 206.0, 2)
+        assertNull(panel.delegate)
+        assertTrue(events.isEmpty())
+        pump()
+        assertIs<CaptureResult.Confirmed>(events.single()).image.use { image ->
+            assertEquals(752, image.width)
+            assertEquals(518, image.height)
+            val expected = ByteArray(752 * 518 * 4)
+            var offset = 0
+            for (y in 102 until 620) for (x in 256 until 1008) {
+                expected[offset++] = x.toByte()
+                expected[offset++] = y.toByte()
+                expected[offset++] = (x / 8 + y / 10).toByte()
+                expected[offset++] = -1
+            }
+            assertContentEquals(expected, image.copyRgba())
+        }
+    }
+
+    @Test fun desktopPinAfterCancelledSaveRetainsPositionAndAnnotations() {
+        pinleaf_test_next_cgimage()
+        val original = app.keyWindow
+        var saved: ByteArray? = null
+        val tools = DesktopTools(save = {
+            saved = it.copyRgba()
+            false
+        }, copy = { fail("Pinning must not copy") })
+        val events = mutableListOf<CaptureResult>()
+        captureForDesktop(tools) { events += it }
+        pump()
+        val panel = app.windows.filterIsInstance<NSPanel>().single { it.title == "Pinleaf · 截图" && it.delegate != null }
+        val view = assertNotNull(panel.contentView)
+        view.mouse(NSEventTypeLeftMouseDown, 128.0, 51.0)
+        view.mouse(NSEventTypeLeftMouseUp, 504.0, 310.0)
+        view.key("a", 0u)
+        view.mouse(NSEventTypeLeftMouseDown, 196.0, 203.0)
+        view.mouse(NSEventTypeLeftMouseUp, 310.0, 104.0)
+        view.key("s", 1u)
+        assertNotNull(saved)
+        assertFalse(panel.visible)
+        assertNotNull(panel.delegate)
+        assertTrue(events.isEmpty())
+        view.key("p", 35u)
+        assertNull(panel.delegate)
+        assertTrue(events.isEmpty())
+        pump()
+        assertEquals(original, app.keyWindow)
+        assertEquals(Rect(-512.0, -389.0, 376.0, 259.0), tools.placement)
+        assertIs<CaptureResult.Confirmed>(events.single()).image.use { image ->
+            assertEquals(752, image.width)
+            assertEquals(518, image.height)
+            assertContentEquals(saved, image.copyRgba())
+            assertTrue((100..119).any { y -> (350..366).any { x -> image.pixel(x, y).r > 245 } })
+        }
     }
 }

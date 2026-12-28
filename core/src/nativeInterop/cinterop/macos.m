@@ -204,6 +204,30 @@ static NSString *keyName(NSEvent *e) {
 
 static PinleafRegionController *active;
 
+#ifdef PINLEAF_HIDDEN_TEST
+// Exercise the same CGImage -> sRGB BGRA conversion that receives a ScreenCaptureKit frame.
+// The test binary cannot initiate screen capture, display the panel or request recording access.
+static BOOL supplyTestImage;
+void pinleaf_test_next_cgimage(void) { supplyTestImage = YES; }
+static CGImageRef testImage(void) CF_RETURNS_RETAINED {
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef raster = CGBitmapContextCreate(NULL, 1280, 800, 8, 1280 * 4, space,
+        kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!raster) return NULL;
+    UInt8 *data = CGBitmapContextGetData(raster);
+    for (int y = 0; y < 800; y++) for (int x = 0; x < 1280; x++) {
+        *data++ = (UInt8)x;
+        *data++ = (UInt8)y;
+        *data++ = (UInt8)(x / 8 + y / 10);
+        *data++ = 255;
+    }
+    CGImageRef image = CGBitmapContextCreateImage(raster);
+    CGContextRelease(raster);
+    return image;
+}
+#endif
+
 @implementation PinleafRegionController
 - (void)dispose {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
@@ -215,7 +239,7 @@ static PinleafRegionController *active;
     [_panel close];
     _panel = nil;
 #ifndef PINLEAF_HIDDEN_TEST
-    [NSCursor.arrowCursor set];
+    if (restore) [NSCursor.arrowCursor set];
 #endif
     if (restore && NSApp.active) {
         if (_previous.visible && _previous.canBecomeKeyWindow) [_previous makeKeyWindow];
@@ -297,8 +321,14 @@ static PinleafRegionController *active;
 
 - (void)begin:(BOOL)synthetic {
 #ifdef PINLEAF_HIDDEN_TEST
-    if (!synthetic) { emitRegion(_token, RG_DENIED, .text = "测试模式禁用系统截屏。"); return; }
-    [self frame:NSMakeRect(-640, 40, 640, 400) image:NULL];
+    NSRect bounds = NSMakeRect(-640, 40, 640, 400);
+    if (synthetic) [self frame:bounds image:NULL];
+    else if (supplyTestImage) {
+        supplyTestImage = NO;
+        CGImageRef image = testImage();
+        if (image) { [self frame:bounds image:image]; CGImageRelease(image); }
+        else emitRegion(_token, RG_FAIL, .text = "无法创建测试图。");
+    } else emitRegion(_token, RG_DENIED, .text = "测试模式禁用系统截屏。");
     return;
 #endif
     if (!NSApp || !NSThread.isMainThread || !activeSession()) {
@@ -309,7 +339,7 @@ static PinleafRegionController *active;
     _previousApplication = NSWorkspace.sharedWorkspace.frontmostApplication;
     NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
     for (NSString *name in @[NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceScreensDidSleepNotification,
-                              NSWorkspaceWillSleepNotification])
+                              NSWorkspaceWillSleepNotification, NSWorkspaceActiveSpaceDidChangeNotification])
         [workspace addObserver:self selector:@selector(interrupted:) name:name object:nil];
     [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(interrupted:)
         name:@"com.apple.screenIsLocked" object:nil];
@@ -400,6 +430,8 @@ void pinleaf_region_input(int token, double x, double y, double fontSize) {
 void pinleaf_region_visible(int token, int visible) {
     if (active.token != token) return;
     active.hidden = !visible;
+#ifndef PINLEAF_HIDDEN_TEST
     if (visible) { [NSApp activate]; [active.panel makeKeyAndOrderFront:nil]; }
     else [active.panel orderOut:nil];
+#endif
 }

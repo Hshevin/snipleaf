@@ -43,6 +43,30 @@ class Toolbar(val frame: Rect, val palette: Rect?, val cells: List<Cell>, val di
         private const val GAP = 10.0
         private const val SEPARATOR = 10.0
 
+        private fun place(safe: Rect, crop: Rect, width: Double, height: Double): Rect {
+            val x = crop.right - width
+            fun at(left: Double, top: Double) = Rect(left, top, width, height).inside(safe)
+            if (crop.bottom + GAP + height <= safe.bottom) return at(x, crop.bottom + GAP)
+            if (crop.top - GAP - height >= safe.top) return at(x, crop.top - GAP - height)
+            if (crop.right + GAP + width <= safe.right) return at(crop.right + GAP, crop.top)
+            if (crop.left - GAP - width >= safe.left) return at(crop.left - GAP - width, crop.top)
+
+            // There is no free strip. Keep corners reachable even if a compact toolbar wraps.
+            val choices = listOf(safe.bottom - height, safe.top, crop.bottom - GAP - height, crop.top + GAP)
+                .map { at(x, it) }
+            val handles = Edge.entries.filter { it.visible(crop) }
+            return choices.minWith(compareBy<Rect> { frame ->
+                val covered = frame.outset(7.0)
+                handles.sumOf { edge ->
+                    when {
+                        !covered.contains(edge.anchor(crop)) -> 0
+                        edge.x != 0 && edge.y != 0 -> 4
+                        else -> 1
+                    }
+                }
+            }.thenBy { it.intersection(crop)?.let { overlap -> overlap.w * overlap.h } ?: 0.0 })
+        }
+
         fun layout(view: Rect, crop: Rect, open: Boolean, confirmLabel: String? = null): Toolbar {
             val items = if (confirmLabel == null) Action.entries else Action.entries.filter { it != Action.PIN && it != Action.SAVE }
             val extra = if (confirmLabel == null) 26.0 else (confirmLabel.length * 13.0 + 3).coerceIn(26.0, 116.0)
@@ -67,20 +91,7 @@ class Toolbar(val frame: Rect, val palette: Rect?, val cells: List<Cell>, val di
             val step = min(STEP, max(1.0, (safe.h - PAD * 2) / rows.size))
             val content = min(safe.w, rows.maxOf { width(it, step) } + PAD * 2)
             val height = rows.size * step + 2 * PAD
-            val x = crop.right - content
-            val y = when {
-                crop.bottom + GAP + height <= safe.bottom -> crop.bottom + GAP
-                crop.top - GAP - height >= safe.top -> crop.top - GAP - height
-                crop.right + content + GAP <= safe.right || crop.left - GAP - content >= safe.left -> crop.top
-                else -> safe.bottom - height
-            }
-            val beside = y == crop.top && y + height > crop.top
-            val left = when {
-                beside && crop.right + GAP + content <= safe.right -> crop.right + GAP
-                beside && crop.left - GAP - content >= safe.left -> crop.left - GAP - content
-                else -> x
-            }
-            val frame = Rect(left, y, content, height).inside(safe)
+            val frame = place(safe, crop, content, height)
             val cells = mutableListOf<Cell>()
             val dividers = mutableListOf<Rect>()
             for ((i, items) in rows.withIndex()) {

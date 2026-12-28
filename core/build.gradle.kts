@@ -38,6 +38,7 @@ kotlin {
         val bridge = main.cinterops.create("region") {
             definitionFile.set(bindings.resolve("region.def"))
             includeDirs(bindings)
+            if (source == "macos.m" && hiddenMac) compilerOpts("-DPINLEAF_HIDDEN_TEST=1")
             extraOpts("-Xcompile-source", bindings.resolve(source).absolutePath)
             for (flag in flags + listOf("-O2", "-Wall", "-Wextra", "-Werror=return-type", "-ffunction-sections", "-fvisibility=hidden"))
                 extraOpts("-Xsource-compiler-option", flag)

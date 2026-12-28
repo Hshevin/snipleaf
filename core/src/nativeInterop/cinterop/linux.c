@@ -158,6 +158,17 @@ static void destroyed(GtkWidget *widget, gpointer id) {
         emitRegion(region.token, RG_CANCEL);
     }
 }
+static gboolean check_focus(gpointer id) {
+    if (live(id) && !region.hidden && !region.entry && region.window &&
+        !gtk_window_is_active(GTK_WINDOW(region.window))) emitRegion(region.token, RG_CANCEL);
+    return G_SOURCE_REMOVE;
+}
+static gboolean focus_out(GtkWidget *widget, GdkEventFocus *event, gpointer id) {
+    (void)widget; (void)event;
+    // Allow in-window text composition and our own save dialog to finish their focus transitions.
+    if (live(id) && !region.hidden && !region.entry) g_idle_add(check_focus, id);
+    return FALSE;
+}
 static void changed(GdkScreen *screen, gpointer id) {
     (void)screen;
     if (live(id)) emitRegion(region.token, RG_CANCEL);
@@ -218,6 +229,7 @@ static void overlay_window(void) {
     g_signal_connect(canvas, "grab-broken-event", G_CALLBACK(grab_broken), id);
     g_signal_connect(window, "key-press-event", G_CALLBACK(key_press), id);
     g_signal_connect(window, "destroy", G_CALLBACK(destroyed), id);
+    g_signal_connect(window, "focus-out-event", G_CALLBACK(focus_out), id);
     g_signal_connect(window, "delete-event", G_CALLBACK(delete_window), id);
     GdkScreen *screen = gtk_window_get_screen(top);
     region.monitors = g_signal_connect(screen, "monitors-changed", G_CALLBACK(changed), id);
@@ -301,7 +313,27 @@ void pinleaf_region_end(int token) {
     }
 }
 
+static gboolean login_session_locked(void) {
+    GDBusConnection *system = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
+    if (!system) return FALSE;
+    GVariant *reply = g_dbus_connection_call_sync(system, "org.freedesktop.login1",
+        "/org/freedesktop/login1/session/self", "org.freedesktop.DBus.Properties", "GetAll",
+        g_variant_new("(s)", "org.freedesktop.login1.Session"), G_VARIANT_TYPE("(a{sv})"),
+        G_DBUS_CALL_FLAGS_NO_AUTO_START, 200, NULL, NULL);
+    gboolean active = TRUE, locked = FALSE;
+    if (reply) {
+        GVariant *values = g_variant_get_child_value(reply, 0);
+        g_variant_lookup(values, "LockedHint", "b", &locked);
+        g_variant_lookup(values, "Active", "b", &active);
+        g_variant_unref(values);
+        g_variant_unref(reply);
+    }
+    g_object_unref(system);
+    return locked || !active;
+}
+
 static gboolean is_locked(GDBusConnection *bus) {
+    if (login_session_locked()) return TRUE;
     if (!bus) return FALSE;
     const char *services[][2] = {
         {"org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver"},
@@ -349,17 +381,21 @@ static void portal_response(GDBusConnection *bus, const gchar *sender, const gch
     char *host = NULL;
     gchar *file = uri && !code ? g_filename_from_uri(uri, &host, NULL) : NULL;
     g_variant_unref(results);
-    GdkPixbuf *buf = NULL;
-    int w = 0, h = 0;
-    if (file && (!host || !*host || !g_ascii_strcasecmp(host, "localhost")) &&
-        g_file_test(file, G_FILE_TEST_IS_REGULAR) && gdk_pixbuf_get_file_info(file, &w, &h) &&
-        valid_size(w, h) && !is_locked(region.bus)) buf = gdk_pixbuf_new_from_file(file, NULL);
-    g_free(file);
+    // The shared MarkI decoder validates dimensions and recognizes PNG without a MIME database.
+    gboolean local = file && (!host || !*host || !g_ascii_strcasecmp(host, "localhost")) &&
+        g_file_test(file, G_FILE_TEST_IS_REGULAR);
     g_free(host);
     if (code == 1) emitRegion(region.token, RG_CANCEL);
-    else if (code) emitRegion(region.token, RG_DENIED, .text = "系统未交付截图，请检查门户权限或桌面策略。");
-    else if (!buf) emitRegion(region.token, RG_FAIL, .text = "无法读取门户交付的本地图片。请重试或缩小截屏范围。");
-    else { frame(buf); g_object_unref(buf); }
+    else if (code) emitRegion(region.token, RG_FAIL, .text = "系统未交付截图，请检查门户权限或桌面策略。");
+    else if (!local) emitRegion(region.token, RG_FAIL, .text = "截图门户未提供有效的本地图片。");
+    else if (is_locked(region.bus)) emitRegion(region.token, RG_CANCEL);
+    else {
+        int token = region.token;
+        GdkRectangle b = region.bounds;
+        int ok = emitRegion(token, RG_READY, 0, b.x, b.y, b.width, b.height, 0, 0, 1, NULL, file);
+        if (ok && token == region.token) overlay_window();
+    }
+    g_free(file);
 }
 
 static void subscribe_response(gpointer id) {
@@ -456,10 +492,10 @@ void pinleaf_region_begin(int token, int synthetic, RegionCallback callback) {
     if (region.bus) {
         region.lock_signal = g_dbus_connection_signal_subscribe(region.bus, NULL, NULL, "ActiveChanged",
             NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, lock_event, GINT_TO_POINTER(token), NULL);
-        if (is_locked(region.bus)) {
-            emitRegion(token, RG_UNAVAILABLE, .text = "当前桌面已锁定，请解锁后重试。");
-            return;
-        }
+    }
+    if (is_locked(region.bus)) {
+        emitRegion(token, RG_UNAVAILABLE, .text = "当前桌面已锁定或未激活，请解锁后重试。");
+        return;
     }
     if (!GDK_IS_X11_DISPLAY(display) || g_getenv("WAYLAND_DISPLAY") ||
         !g_strcmp0(g_getenv("XDG_SESSION_TYPE"), "wayland")) { request_portal(); return; }

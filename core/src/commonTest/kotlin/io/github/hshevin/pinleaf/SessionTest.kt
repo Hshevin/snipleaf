@@ -31,7 +31,8 @@ private class StubOverlay : OverlayHost {
         script(run)
     }
     override fun end() { events += "end" }
-    override fun invalidate() {}
+    var redraws = 0
+    override fun invalidate() { redraws++ }
     override fun input(at: Pt, size: Double) { events += "input" }
     override fun visible(value: Boolean) { events += if (value) "show" else "hide" }
 }
@@ -137,5 +138,48 @@ class SessionTest {
         assertEquals(listOf("begin", "hide", "show", "end", "callback"), host.events)
         assertEquals(Rect(-1240.0, -730.0, 1140.0, 556.0), tools.placement)
         assertIs<CaptureResult.Confirmed>(host.results.single()).image.close()
+    }
+
+    @Test fun settledPointerDoesNotRedrawScreen() {
+        val host = StubOverlay()
+        host.script = { run ->
+            select(run)
+            val before = host.redraws
+            repeat(500) { i -> run.motion(Pt(50.0 + i, 206.0), Mods()) }
+            assertEquals(before, host.redraws)
+            assertEquals(Cursor.HAND, run.motion(Pt(560.0, 346.0), Mods()))
+            assertEquals(before + 1, host.redraws)
+            run.motion(Pt(561.0, 346.0), Mods())
+            assertEquals(before + 1, host.redraws)
+            run.motion(Pt(75.0, 17.0), Mods())
+            assertEquals(before + 2, host.redraws)
+            run.cancel()
+        }
+        host.start()
+        host.pump()
+        assertSame(CaptureResult.Cancelled, host.results.single())
+    }
+
+    @Test fun failedCopyKeepsFocusAndImageForRetry() {
+        val host = StubOverlay()
+        var copies = 0
+        var transient: RasterImage? = null
+        val tools = DesktopTools({ error("unexpected save") }, { image ->
+            assertTrue(transient?.isClosed != false)
+            transient = image
+            ++copies == 2
+        })
+        host.script = { run ->
+            select(run)
+            run.event { it.key("enter") }
+            assertTrue(run.active)
+            assertTrue(transient!!.isClosed)
+            run.event { it.key("c", Mods(primary = true)) }
+        }
+        host.start(tools = tools)
+        host.pump()
+        assertEquals(2, copies)
+        assertEquals(listOf("begin", "end", "callback"), host.events)
+        assertIs<CaptureResult.Confirmed>(host.results.single()).image.use { assertFalse(it.isClosed) }
     }
 }

@@ -37,7 +37,10 @@ static bool unlocked() {
 }
 
 static double windowScale(HWND window) {
-    auto query = (UINT(WINAPI *)(HWND))GetProcAddress(GetModuleHandleW(L"user32"), "GetDpiForWindow");
+    UINT (WINAPI *query)(HWND) = nullptr;
+    FARPROC address = GetProcAddress(GetModuleHandleW(L"user32"), "GetDpiForWindow");
+    static_assert(sizeof query == sizeof address);
+    memcpy(&query, &address, sizeof query);
     UINT dpi = query ? query(window) : 0;
     if (!dpi) {
         HDC dc = GetDC(window);

@@ -54,10 +54,37 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
     val magnifying get() = drag is Drag.Select || (drag as? Drag.Adjust)?.edge != null || crop == null
     val pressing get() = (drag as? Drag.Press)?.button
     val drawing get() = drag is Drag.Ink
-    val marks: List<Mark> get() = history.subList(0, count)
+    val marks: List<Mark> get() = if (drag is Drag.Select) emptyList() else history.subList(0, count)
     val draft: Mark? get() = (drag as? Drag.Ink)?.let { mark(it.points) }
-    val toolbar: Toolbar? get() = if (adjusting || drawing || typing != null || hideTools) null else selection?.let {
-        Toolbar.layout(view.bounds, it, palette, confirmLabel)
+    private class Layout(val view: Viewport, val crop: Crop, val palette: Boolean, label: String?) {
+        val bar = Toolbar.layout(view.bounds, view.display(crop), palette, label)
+        val badge = SizeBadge(view, crop, bar)
+    }
+
+    private var lastLayout: Layout? = null
+    private fun layout(): Layout? {
+        val area = crop ?: return null
+        if (adjusting || drawing || typing != null || hideTools) return null
+        val cached = lastLayout
+        if (cached != null && cached.view === view && cached.crop == area && cached.palette == palette) return cached
+        return Layout(view, area, palette, confirmLabel).also { lastLayout = it }
+    }
+
+    val toolbar: Toolbar? get() = layout()?.bar
+    internal val badge: SizeBadge? get() {
+        val area = crop ?: return null
+        if (drawing || typing != null || hideTools) return null
+        return layout()?.badge ?: SizeBadge(view, area, null)
+    }
+
+    // In a settled selection, travelling across the photo only changes the native cursor.
+    // Repaint for a changed hover target, badge position, active gesture or magnifier.
+    internal fun motionAffectsPaint(to: Pt): Boolean {
+        if (drag != null || keyboard != null) return true
+        if (to == pointer) return false
+        if (crop == null) return true
+        val info = layout() ?: return false
+        return pointer?.let(info.bar::hit) != info.bar.hit(to) || info.badge.at(pointer) != info.badge.at(to)
     }
     internal val mosaic = MosaicCache(source)
 
@@ -74,7 +101,7 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
         val bar = toolbar
         if (bar != null && bar.covers(p)) return if (bar.hit(p) != null) Cursor.HAND else Cursor.ARROW
         val box = selection ?: return Cursor.CROSS
-        Edge.at(box, p)?.let { return it.cursor }
+        if (!hideTools || tool == Action.MOVE) Edge.at(box, p)?.let { return it.cursor }
         if (!box.contains(p)) return Cursor.CROSS
         return when (tool) {
             Action.MOVE -> Cursor.GRAB
@@ -100,9 +127,9 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
         val point = view.pixel(p)
         if (selection != null && crop != null) {
             if (twice && selection.contains(p)) return Effect.Copy
-            val edge = Edge.at(selection, p)
+            val edge = if (!hideTools || tool == Action.MOVE || mods.alt) Edge.at(selection, p) else null
             if (edge != null || selection.contains(p) && (tool == Action.MOVE || mods.alt)) {
-                drag = Drag.Adjust(point, crop, edge)
+                drag = Drag.Adjust(if (edge == null) point else view.boundary(p, point), crop, edge)
                 return Effect.None
             }
             if (selection.contains(p)) {
@@ -115,7 +142,7 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
             }
         }
         if (view.image.contains(p)) {
-            drag = Drag.Select(point, crop)
+            drag = Drag.Select(view.boundary(p, point), crop)
             this.crop = null
         }
         return Effect.None
@@ -126,10 +153,11 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
         keyboard = null
         val q = view.pixel(p)
         when (val d = drag) {
-            is Drag.Select -> crop = Crop.between(d.start, q)
+            is Drag.Select -> crop = Crop.between(d.start, view.boundary(p, q))
             is Drag.Adjust -> {
-                val dx = (q.x - d.start.x).toInt()
-                val dy = (q.y - d.start.y).toInt()
+                val end = if (d.edge == null) q else view.boundary(p, q)
+                val dx = (end.x - d.start.x).toInt()
+                val dy = (end.y - d.start.y).toInt()
                 crop = if (d.edge == null) d.before.move(dx, dy, extent)
                     else d.before.resize(d.edge, dx, dy, extent)
             }
@@ -298,7 +326,7 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
             c.image(source, Rect(0.0, 0.0, area.width.toDouble(), area.height.toDouble()), area.rect,
                 sampling = ImageSampling.NEAREST)
             c.translate(-area.l.toDouble(), -area.t.toDouble())
-            for (mark in marks) mark.draw(c, mosaic)
+            for (mark in marks) mark.draw(c, mosaic, area.rect)
         }
     }
 

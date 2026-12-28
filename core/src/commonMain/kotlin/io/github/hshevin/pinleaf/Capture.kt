@@ -104,6 +104,15 @@ internal class CaptureRun(
         editor?.let { it.resize(width, height); it.paint(canvas) }
     }
 
+    fun motion(to: Pt, mods: Mods): Cursor {
+        val e = editor ?: return Cursor.ARROW
+        if (submitting || !active) return Cursor.ARROW
+        val redraw = e.motionAffectsPaint(to)
+        e.move(to, mods)
+        if (redraw) host.invalidate()
+        return e.cursor()
+    }
+
     fun event(action: (Editor) -> Effect): Cursor {
         val e = editor ?: return Cursor.ARROW
         if (submitting || !active) return Cursor.ARROW
@@ -130,9 +139,11 @@ internal class CaptureRun(
                     tools.placement = Rect(origin.x + scale * r.x, origin.y + scale * r.y, r.w * scale, r.h * scale)
                     true
                 }
+                // On Wayland the selecting window still needs focus when it claims the clipboard.
+                effect == Effect.Copy -> tools.copy(result)
                 else -> {
                     host.visible(false)
-                    val ok = if (effect == Effect.Save) tools.save(result) else tools.copy(result)
+                    val ok = tools.save(result)
                     if (active && !ok) host.visible(true)
                     ok
                 }

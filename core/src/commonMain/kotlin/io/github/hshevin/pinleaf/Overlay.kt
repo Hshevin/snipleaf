@@ -5,6 +5,23 @@ import kotlin.math.*
 
 private val shade = Rgba(6, 15, 23, 96)
 
+internal class SizeBadge(view: Viewport, area: Crop, bar: Toolbar?) {
+    val text = "${area.width} × ${area.height}"
+    private val positions: List<Rect>
+    init {
+        val box = view.display(area)
+        val width = text.length * 8.0 + 20
+        val safe = view.bounds.outset(-6.0)
+        positions = listOf(
+            Rect(box.x, box.y - 34, width, 25.0), Rect(box.x, box.bottom + 10, width, 25.0),
+            Rect(box.x + 10, box.y + 10, width, 25.0), Rect(box.right - width - 10, box.y + 10, width, 25.0)
+        ).map { it.inside(safe) }.filter { candidate ->
+            bar?.frame?.outset(2.0)?.intersects(candidate) != true && bar?.palette?.intersects(candidate) != true
+        }.sortedBy { it.intersection(box)?.let { r -> r.w * r.h } ?: 0.0 }
+    }
+    fun at(pointer: Pt?) = positions.firstOrNull { pointer == null || it.distanceTo(pointer) > 6.0 }
+}
+
 fun Editor.paint(canvas: Canvas) = with(canvas) {
     val bounds = view.bounds
     val image = view.image
@@ -30,8 +47,9 @@ fun Editor.paint(canvas: Canvas) = with(canvas) {
         save()
         clip(box)
         transformed(Affine.translation(image.x, image.y) * Affine.scale(view.ratio)) {
-            for (mark in marks) mark.draw(this, mosaic)
-            draft?.draw(this, mosaic)
+            val clip = checkNotNull(crop).rect
+            for (mark in marks) mark.draw(this, mosaic, clip)
+            draft?.draw(this, mosaic, clip)
         }
         restore()
         stroke(roundRect(box.outset(1.0), 0.0), Rgba(3, 35, 37, 180), 2.5)
@@ -44,20 +62,11 @@ fun Editor.paint(canvas: Canvas) = with(canvas) {
             fill(roundRect(dot, 1.7), white)
         }
         val bar = toolbar
-        val area = checkNotNull(crop)
-        val dimensions = "${area.width} × ${area.height}"
-        val width = (fixedWidth(dimensions, 12.0) ?: dimensions.length * 8.0) + 20
-        val safe = bounds.outset(-6.0)
-        val label = listOf(
-            Rect(box.x, box.y - 34, width, 25.0), Rect(box.x, box.bottom + 10, width, 25.0),
-            Rect(box.x + 10, box.y + 10, width, 25.0), Rect(box.right - width - 10, box.y + 10, width, 25.0)
-        ).map { it.inside(safe) }.filter { candidate ->
-            bar?.frame?.outset(2.0)?.intersects(candidate) != true && bar?.palette?.intersects(candidate) != true &&
-                pointer?.let { !candidate.outset(6.0).contains(it) } != false
-        }.minByOrNull { it.intersection(box)?.let { r -> r.w * r.h } ?: 0.0 }
-        if (label != null && !drawing && !hideTools) {
+        val info = badge
+        val label = info?.at(pointer)
+        if (label != null) {
             panel(label, 7.0)
-            fixed(dimensions, label, 12.0, white, true)
+            fixed(info.text, label, 12.0, white, true)
         }
         if (bar != null) paintBar(bar, this@paint)
     }

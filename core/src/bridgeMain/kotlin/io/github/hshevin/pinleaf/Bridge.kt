@@ -39,11 +39,16 @@ private class NativeOverlay : OverlayHost {
             val mods = Mods(has(RG_SHIFT), has(RG_PRIMARY), has(RG_ALT))
             when (kind.toUInt()) {
                 RG_READY -> return if (run.ready(width, height, point, scale) {
-                    val src = checkNotNull(data)
-                    RasterImage.fromNative(a, b, RasterFormat.BGRA_PREMULTIPLIED) { dst, stride ->
-                        memcpy(dst, src, (stride * b).toULong())
+                    val file = text?.toKString()
+                    if (file != null) checkNotNull(RasterImage.load(file)) // Local image granted by the desktop portal.
+                    else {
+                        val src = checkNotNull(data)
+                        RasterImage.fromNative(a, b, RasterFormat.BGRA_PREMULTIPLIED) { dst, stride ->
+                            memcpy(dst, src, (stride * b).toULong())
+                        }
                     }
                 }) 1 else 0
+                RG_MOVE -> return run.motion(point, mods).ordinal
                 RG_PAINT -> drawNative(checkNotNull(data)) { run.paint(it, width, height) }
                 RG_CANCEL -> run.cancel()
                 RG_DENIED -> run.fail(CaptureResult.PermissionDenied(text?.toKString() ?: "系统未允许截屏。"))
@@ -52,7 +57,6 @@ private class NativeOverlay : OverlayHost {
                 else -> return run.event { editor ->
                     when (kind.toUInt()) {
                         RG_DOWN -> editor.down(point, has(RG_DOUBLE), has(RG_SECONDARY), mods)
-                        RG_MOVE -> { editor.move(point, mods); Effect.None }
                         RG_LEAVE -> { editor.leave(); Effect.None }
                         RG_CANCEL_DRAG -> { editor.interrupt(); Effect.None }
                         RG_UP -> editor.up(point, mods)
