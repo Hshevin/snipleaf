@@ -38,14 +38,20 @@ enum class Edge(val x: Int, val y: Int, val cursor: Cursor) {
     W(-1, 0, Cursor.EW), E(1, 0, Cursor.EW), N(0, -1, Cursor.NS), S(0, 1, Cursor.NS);
 
     fun anchor(box: Rect) = Pt(box.centerX + box.w * x / 2, box.centerY + box.h * y / 2)
+    /** On a very thin selection, keep the grips outside the pixels being inspected. */
+    internal fun grip(box: Rect): Pt {
+        val anchor = anchor(box)
+        if (box.w >= 14 && box.h >= 14) return anchor
+        return anchor + Pt(if (box.w < 14) x * 5.0 else 0.0, if (box.h < 14) y * 5.0 else 0.0)
+    }
     fun visible(box: Rect) = (x != 0 || box.w >= 40) && (y != 0 || box.h >= 40)
 
     companion object {
         fun at(box: Rect, p: Pt): Edge? {
             // Leave the centre of a very small selection accessible for a move or double-click.
             if (box.contains(p) && (box.w < 14 || box.h < 14)) return null
-            return entries.filter { it.visible(box) }.minByOrNull { it.anchor(box).distanceTo(p) }
-                ?.takeIf { it.anchor(box).distanceTo(p) <= 7.0 }
+            return entries.filter { it.visible(box) }.minByOrNull { it.grip(box).distanceTo(p) }
+                ?.takeIf { it.grip(box).distanceTo(p) <= 7.0 }
         }
     }
 }

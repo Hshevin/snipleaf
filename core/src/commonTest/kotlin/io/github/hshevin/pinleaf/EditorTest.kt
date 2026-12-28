@@ -294,4 +294,28 @@ class EditorTest {
             assertEquals(Crop(70, 59, 472, 288), e.crop)
         }
     }
+
+    @Test fun cornerSelectionHasReadableDimensionsAndExternalGrips() {
+        Editor(pattern(1280, 800), 1280.0, 800.0).use { e ->
+            for (scale in listOf(1.0, 2.0)) {
+                e.resize(1280.0 / scale, 800.0 / scale)
+                val edge = Pt(1280.0 / scale - 1, 800.0 / scale - 1)
+                e.drag(Pt(1276.0, 796.0) / scale, edge)
+                assertEquals(Crop(1276, 796, 1280, 800), e.crop)
+                val box = assertNotNull(e.selection)
+                val bar = assertNotNull(e.toolbar)
+                val badge = assertNotNull(e.badge)
+                val label = assertNotNull(badge.at(e.pointer))
+                assertEquals("4 × 4", badge.text)
+                assertFalse(label.intersects(bar.frame) || label.intersects(box))
+                val handle = Edge.NW.grip(box)
+                assertEquals(Edge.NW, Edge.at(box, handle))
+                assertNull(Edge.at(box, box.center))
+                assertFalse(Rect(handle.x - 4.5, handle.y - 4.5, 9.0, 9.0).intersects(box))
+                e.drag(handle, handle - Pt(15.0, 22.0))
+                assertEquals(Crop(1276 - (15 * scale).toInt(), 796 - (22 * scale).toInt(), 1280, 800), e.crop)
+                e.drag(Pt(55.0, 90.0), Pt(152.0, 172.0))
+            }
+        }
+    }
 }

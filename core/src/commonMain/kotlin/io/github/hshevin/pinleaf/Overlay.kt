@@ -12,10 +12,22 @@ internal class SizeBadge(view: Viewport, area: Crop, bar: Toolbar?) {
         val box = view.display(area)
         val width = text.length * 8.0 + 20
         val safe = view.bounds.outset(-6.0)
-        positions = listOf(
+        val options = mutableListOf(
             Rect(box.x, box.y - 34, width, 25.0), Rect(box.x, box.bottom + 10, width, 25.0),
             Rect(box.x + 10, box.y + 10, width, 25.0), Rect(box.right - width - 10, box.y + 10, width, 25.0)
-        ).map { it.inside(safe) }.filter { candidate ->
+        )
+        // A crop against a screen corner can leave all four preferred positions under the bar.
+        if (bar != null) {
+            val span = bar.palette?.union(bar.frame) ?: bar.frame
+            options += Rect(span.x - width - 8, span.centerY - 12.5, width, 25.0)
+            options += Rect(span.right + 8, span.centerY - 12.5, width, 25.0)
+            options += Rect(span.right - width, span.top - 33, width, 25.0)
+            options += Rect(span.right - width, span.bottom + 8, width, 25.0)
+        } else {
+            options += Rect(box.x - width - 16, box.y, width, 25.0)
+            options += Rect(box.right + 16, box.y, width, 25.0)
+        }
+        positions = options.map { it.inside(safe) }.filter { candidate ->
             bar?.frame?.outset(2.0)?.intersects(candidate) != true && bar?.palette?.intersects(candidate) != true
         }.sortedBy { it.intersection(box)?.let { r -> r.w * r.h } ?: 0.0 }
     }
@@ -56,7 +68,7 @@ fun Editor.paint(canvas: Canvas) = with(canvas) {
         stroke(roundRect(box.outset(.55), 0.0), mint, 1.4)
         if (!drawing && !adjusting && !hideTools) for (edge in Edge.entries) {
             if (!edge.visible(box)) continue
-            val p = edge.anchor(box)
+            val p = edge.grip(box)
             val dot = Rect(p.x - 3.5, p.y - 3.5, 7.0, 7.0)
             fill(roundRect(dot.outset(1.0), 2.5), darkMint)
             fill(roundRect(dot, 1.7), white)

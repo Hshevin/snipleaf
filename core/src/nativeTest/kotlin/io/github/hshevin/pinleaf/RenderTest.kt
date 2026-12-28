@@ -109,6 +109,9 @@ class RenderTest {
             key("i")
             leave()
         }
+        frame(640, 400, 2.0, "corner") {
+            drag(Pt(638.0, 398.0), Pt(639.0, 399.0))
+        }
         frame(910, 520, 1.0, "full") {
             key("a", Mods(primary = true))
             key("m")
