@@ -11,6 +11,6 @@ kotlin {
         }
     }
     sourceSets {
-        commonMain.dependencies { implementation("io.github.hshevin:pinleaf-core:0.1.0") }
+        commonMain.dependencies { implementation("io.github.hshevin:pinleaf-core:0.2.0") }
     }
 }

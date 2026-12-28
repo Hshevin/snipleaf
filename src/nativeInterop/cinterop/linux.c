@@ -13,6 +13,7 @@ static GHashTable *pins;
 static GdkPixbuf *icon;
 static gboolean wayland, busy, first, fallback, pending, quitting;
 static int profile;
+static KeyCode hide_key;
 static gchar *config_path;
 static guint reveal_timer;
 
@@ -41,6 +42,32 @@ void pl_report(const char *message) {
 }
 void pl_denied(const char *message) { pl_report(message); }
 
+int pl_confirm(const char *message) {
+    if (busy || quitting) return 0;
+    busy = TRUE;
+    GtkWidget *dialog = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", message);
+    gtk_dialog_add_buttons(GTK_DIALOG(dialog), "取消", GTK_RESPONSE_CANCEL, "确认", GTK_RESPONSE_ACCEPT, NULL);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_CANCEL);
+    gtk_window_set_title(GTK_WINDOW(dialog), "Pinleaf");
+    gtk_window_set_keep_above(GTK_WINDOW(dialog), TRUE);
+    int accepted = gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT;
+    gtk_widget_destroy(dialog);
+    busy = FALSE;
+    return accepted;
+}
+int pl_geometry(int id, LeafGeometry *frame) {
+    GtkWidget *pin = g_hash_table_lookup(pins, GINT_TO_POINTER(id));
+    if (!pin) return 0;
+    int x = 0, y = 0;
+    gtk_window_get_position(GTK_WINDOW(pin), &x, &y);
+    *frame = (LeafGeometry){x, y, gtk_widget_get_scale_factor(pin)};
+    return 1;
+}
+void pl_invalidate(int id) {
+    GtkWidget *pin = g_hash_table_lookup(pins, GINT_TO_POINTER(id));
+    if (pin) gtk_widget_queue_draw(pin);
+}
+
 static gboolean pin_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
     sendLeaf(PL_PAINT, GPOINTER_TO_INT(data), .width = gtk_widget_get_allocated_width(widget),
         .height = gtk_widget_get_allocated_height(widget), .data = cr);
@@ -51,12 +78,49 @@ static gboolean pin_delete(GtkWidget *widget, GdkEvent *event, gpointer data) {
     sendLeaf(PL_CLOSE, GPOINTER_TO_INT(data));
     return TRUE;
 }
+static void pin_inspect(GtkWidget *widget, int id, double x, double y) {
+    sendLeaf(PL_POINTER, id, PL_ALT, x, y, gtk_widget_get_allocated_width(widget),
+        gtk_widget_get_allocated_height(widget));
+}
+static gboolean pin_motion(GtkWidget *widget, GdkEventMotion *e, gpointer data) {
+    if (e->state & GDK_MOD1_MASK) pin_inspect(widget, GPOINTER_TO_INT(data), e->x, e->y);
+    return FALSE;
+}
+static gboolean pin_leave(GtkWidget *widget, GdkEvent *e, gpointer data) {
+    (void)widget; (void)e;
+    sendLeaf(PL_POINTER, GPOINTER_TO_INT(data));
+    return FALSE;
+}
 static gboolean pin_key(GtkWidget *widget, GdkEventKey *e, gpointer data) {
-    (void)widget;
+    const int id = GPOINTER_TO_INT(data);
+    if (e->keyval == GDK_KEY_Alt_L || e->keyval == GDK_KEY_Alt_R) {
+        if (e->type == GDK_KEY_RELEASE) sendLeaf(PL_POINTER, id);
+        else {
+            GdkSeat *seat = gdk_display_get_default_seat(gtk_widget_get_display(widget));
+            GdkDevice *device = seat ? gdk_seat_get_pointer(seat) : NULL;
+            if (device) {
+                // The return value describes a window, not whether the position outputs are valid.
+                double x = -1, y = -1;
+                gdk_window_get_device_position_double(gtk_widget_get_window(widget), device, &x, &y, NULL);
+                if (x >= 0 && y >= 0 && x < gtk_widget_get_allocated_width(widget) &&
+                    y < gtk_widget_get_allocated_height(widget)) pin_inspect(widget, id, x, y);
+            }
+        }
+        return TRUE;
+    }
+    if (e->type == GDK_KEY_RELEASE) return FALSE;
+    int mods = (e->state & GDK_SHIFT_MASK ? PL_SHIFT : 0) | (e->state & GDK_CONTROL_MASK ? PL_PRIMARY : 0)
+        | (e->state & GDK_MOD1_MASK ? PL_ALT : 0);
     const char *key = NULL;
     switch (gdk_keyval_to_lower(e->keyval)) {
-        case GDK_KEY_Escape: case GDK_KEY_w: key = "close"; break;
-        case GDK_KEY_c: key = "copy"; break;
+        case GDK_KEY_Escape: key = "escape"; break;
+        case GDK_KEY_w: key = "close"; break;
+        case GDK_KEY_c: key = "c"; break;
+        case GDK_KEY_1: case GDK_KEY_KP_1: key = "1"; break;
+        case GDK_KEY_2: case GDK_KEY_KP_2: key = "2"; break;
+        case GDK_KEY_3: case GDK_KEY_KP_3: key = "3"; break;
+        case GDK_KEY_4: case GDK_KEY_KP_4: key = "4"; break;
+        case GDK_KEY_Shift_L: case GDK_KEY_Shift_R: key = "shift"; break;
         case GDK_KEY_s: key = "save"; break;
         case GDK_KEY_0: case GDK_KEY_KP_0: key = "reset"; break;
         case GDK_KEY_plus: case GDK_KEY_equal: case GDK_KEY_KP_Add: key = "+"; break;
@@ -65,7 +129,7 @@ static gboolean pin_key(GtkWidget *widget, GdkEventKey *e, gpointer data) {
         case GDK_KEY_Down: key = "down"; break;
         default: return FALSE;
     }
-    sendLeaf(PL_KEY, GPOINTER_TO_INT(data), .text = key);
+    leafText(PL_KEY, id, key, mods);
     return TRUE;
 }
 static gboolean pin_scroll(GtkWidget *widget, GdkEventScroll *e, gpointer data) {
@@ -94,23 +158,56 @@ static void pin_action(GtkMenuItem *action, gpointer data) {
     const char *key = g_object_get_data(G_OBJECT(action), "action");
     sendLeaf(PL_KEY, GPOINTER_TO_INT(data), .text = key);
 }
+static void append_choices(GtkWidget *menu, const LeafChoice *choices, int id) {
+    for (const LeafChoice *e = choices; e->label; ++e) {
+        if (!*e->label) { item(menu, NULL, NULL, NULL); continue; }
+        const char *label = leafTitle(e);
+        if (e->children) {
+            GtkWidget *sub = gtk_menu_new();
+            append_choices(sub, e->children, id);
+            gtk_menu_item_set_submenu(GTK_MENU_ITEM(item(menu, label, NULL, NULL)), sub);
+            continue;
+        }
+        int state = leafFlags(id, e);
+        const char *shortcut = !id && hide_key && !strcmp(e->key, "toggle") ?
+            (profile == 3 ? "    Shift+F3" : profile ? "    Ctrl+Shift+H" : "    Ctrl+Alt+H") : "";
+        char *title = g_strconcat(state & PL_CHECKED ? "✓  " : "", label, shortcut, NULL);
+        GtkWidget *it = item(menu, title, G_CALLBACK(pin_action), GINT_TO_POINTER(id));
+        gtk_widget_set_sensitive(it, !(state & PL_DISABLED));
+        g_object_set_data(G_OBJECT(it), "action", (gpointer)e->key);
+        g_free(title);
+    }
+}
+typedef struct { guint32 time; double x, y; } PinPress;
 static gboolean pin_press(GtkWidget *widget, GdkEventButton *event, gpointer data) {
+    if (event->type != GDK_BUTTON_PRESS) return TRUE;
     if (event->button == 1) {
-        if (event->type == GDK_2BUTTON_PRESS) sendLeaf(PL_KEY, GPOINTER_TO_INT(data), .text = "reset");
-        else if (event->type == GDK_BUTTON_PRESS) {
+        // Detect the second press before starting another window-manager drag. During a move
+        // the manager can ignore our request to keep the pin centred as it changes size.
+        PinPress *last = g_object_get_data(G_OBJECT(widget), "pin-press");
+        if (!last) {
+            last = g_new0(PinPress, 1);
+            g_object_set_data_full(G_OBJECT(widget), "pin-press", last, g_free);
+        }
+        guint time = 250, distance = 5;
+        g_object_get(gtk_widget_get_settings(widget), "gtk-double-click-time", &time,
+            "gtk-double-click-distance", &distance, NULL);
+        if (last->time && event->time - last->time <= time &&
+            fabs(event->x_root - last->x) <= distance && fabs(event->y_root - last->y) <= distance) {
+            last->time = 0;
+            leafText(PL_KEY, GPOINTER_TO_INT(data), event->state & GDK_SHIFT_MASK ? "thumbnail" : "close", 0);
+        } else {
+            *last = (PinPress){event->time, event->x_root, event->y_root};
             gtk_window_present_with_time(GTK_WINDOW(widget), event->time);
             gtk_window_begin_move_drag(GTK_WINDOW(widget), 1, event->x_root, event->y_root, event->time);
         }
+    } else if (event->button == 2 && event->type == GDK_BUTTON_PRESS) {
+        leafText(PL_KEY, GPOINTER_TO_INT(data), "reset", 0);
     } else if (event->button == 3 && event->type == GDK_BUTTON_PRESS) {
         GtkWidget *menu = gtk_menu_new();
-        const char *keys[] = {"copy", "save", "+", "-", "up", "down", "reset", "close"};
-        const char *titles[] = {"复制原图    Ctrl+C", "另存为 PNG…    Ctrl+S", "放大    +", "缩小    −",
-            "提高不透明度    ↑", "降低不透明度    ↓", "复原大小与透明度    0", "关闭贴图    Esc"};
-        for (unsigned i = 0; i < G_N_ELEMENTS(keys); i++) {
-            if (i == 2 || i == 7) item(menu, NULL, NULL, NULL);
-            GtkWidget *action = item(menu, titles[i], G_CALLBACK(pin_action), data);
-            g_object_set_data(G_OBJECT(action), "action", (gpointer)keys[i]);
-        }
+        sendLeaf(PL_CONTEXT, GPOINTER_TO_INT(data), 0, event->x, event->y, gtk_widget_get_allocated_width(widget),
+            gtk_widget_get_allocated_height(widget));
+        append_choices(menu, pinChoices, GPOINTER_TO_INT(data));
         g_signal_connect(menu, "selection-done", G_CALLBACK(destroy_menu), NULL);
         gtk_widget_show_all(menu);
         gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent *)event);
@@ -126,7 +223,7 @@ int pl_present(int id, int mode, double x, double y, double width, double height
     GdkRectangle work;
     GdkDisplay *display = gdk_display_get_default();
     GdkMonitor *monitor = window ? gdk_display_get_monitor_at_window(display, gtk_widget_get_window(window)) :
-        mode == PL_FROM_SCREEN ? gdk_display_get_monitor_at_point(display, left, top) : pointer_monitor();
+        mode == PL_FROM_SCREEN || mode == PL_REOPEN ? gdk_display_get_monitor_at_point(display, left, top) : pointer_monitor();
     if (!monitor) return 0;
     gdk_monitor_get_workarea(monitor, &work);
     if (mode == PL_ADJUST) {
@@ -159,7 +256,12 @@ int pl_present(int id, int mode, double x, double y, double width, double height
         gtk_window_set_skip_taskbar_hint(pin, !wayland);
         gtk_window_set_skip_pager_hint(pin, TRUE);
         gtk_window_set_default_size(pin, w, h);
-        gtk_widget_add_events(window, GDK_BUTTON_PRESS_MASK | GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
+        gtk_widget_add_events(window, GDK_BUTTON_PRESS_MASK | GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK |
+            GDK_POINTER_MOTION_MASK | GDK_LEAVE_NOTIFY_MASK | GDK_FOCUS_CHANGE_MASK);
+        g_signal_connect(window, "motion-notify-event", G_CALLBACK(pin_motion), key);
+        g_signal_connect(window, "leave-notify-event", G_CALLBACK(pin_leave), key);
+        g_signal_connect(window, "focus-out-event", G_CALLBACK(pin_leave), key);
+        g_signal_connect(window, "key-release-event", G_CALLBACK(pin_key), key);
         g_signal_connect(window, "draw", G_CALLBACK(pin_draw), key);
         g_signal_connect(window, "delete-event", G_CALLBACK(pin_delete), key);
         g_signal_connect(window, "button-press-event", G_CALLBACK(pin_press), key);
@@ -170,6 +272,7 @@ int pl_present(int id, int mode, double x, double y, double width, double height
     if (!wayland) gtk_window_move(GTK_WINDOW(window), left, top);
     gtk_window_resize(GTK_WINDOW(window), w, h);
     gtk_widget_set_opacity(window, opacity);
+    gtk_widget_queue_draw(window);
     if (mode != PL_ADJUST) {
         gtk_widget_show_all(window);
         gtk_window_present(GTK_WINDOW(window));
@@ -186,6 +289,14 @@ void pl_close(int id) {
     if (!window) return;
     g_hash_table_remove(pins, key);
     gtk_widget_destroy(window);
+}
+
+int pl_copy_text(const char *text) {
+    GtkClipboard *clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+    if (!clipboard) return 0;
+    gtk_clipboard_set_text(clipboard, text, -1);
+    gtk_clipboard_set_can_store(clipboard, NULL, 0);
+    return 1;
 }
 
 int pl_copy(const void *rgba, int width, int height) {
@@ -230,6 +341,30 @@ static gboolean png_suffix(const char *path) {
     size_t n = strlen(path);
     return n > 4 && !g_ascii_strcasecmp(path + n - 4, ".png");
 }
+int pl_quick(void) {
+    const char *pictures = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
+    char *fallback_dir = g_build_filename(g_get_home_dir(), "Pictures", NULL);
+    char *folder = g_build_filename(pictures ? pictures : fallback_dir, "Pinleaf", NULL);
+    g_free(fallback_dir);
+    int result = -1;
+    if (g_mkdir_with_parents(folder, 0700) == 0) {
+        GDateTime *now = g_date_time_new_now_local();
+        char *stamp = g_date_time_format(now, "Pinleaf %Y-%m-%d %H.%M.%S.%f");
+        for (int i = 0; i < 100; i++) {
+            char *name = g_strdup_printf("%s/%s-%02d.png", folder, stamp, i);
+            if (!pl_reserve(name)) { g_free(name); continue; }
+            if (sendLeaf(PL_SAVE, 0, .text = name)) result = 1;
+            else pl_remove(name);
+            g_free(name);
+            break;
+        }
+        g_free(stamp);
+        g_date_time_unref(now);
+    }
+    g_free(folder);
+    return result;
+}
+
 int pl_choose(int id) {
     if (busy) return 0;
     busy = TRUE;
@@ -311,9 +446,20 @@ static void grab_keys(int pair, gboolean enable) {
     }
 }
 
+static void grab_hide(int pair, gboolean enable) {
+    if (!hide_key) return;
+    Display *d = gdk_x11_display_get_xdisplay(gdk_display_get_default());
+    const unsigned mods = pair == 3 ? ShiftMask : masks[pair];
+    for (unsigned lock = 0; lock < 256; ++lock) if (!(lock & ~ignored)) {
+        if (enable) XGrabKey(d, hide_key, mods | lock, DefaultRootWindow(d), False, GrabModeAsync, GrabModeAsync);
+        else XUngrabKey(d, hide_key, mods | lock, DefaultRootWindow(d));
+    }
+}
 static void unbind(void) {
     if (profile == NO_KEYS || wayland) return;
     grab_keys(profile, FALSE);
+    grab_hide(profile, FALSE);
+    hide_key = 0;
     XFlush(gdk_x11_display_get_xdisplay(gdk_display_get_default()));
     profile = NO_KEYS;
 }
@@ -329,6 +475,13 @@ static gboolean bind_pair(int pair) {
     if (gdk_x11_display_error_trap_pop(display)) {
         grab_keys(pair, FALSE);
         return FALSE;
+    }
+    hide_key = XKeysymToKeycode(d, pair == 3 ? XK_F3 : XK_H);
+    gdk_x11_display_error_trap_push(display);
+    grab_hide(pair, TRUE);
+    if (gdk_x11_display_error_trap_pop(display)) {
+        grab_hide(pair, FALSE);
+        hide_key = 0;
     }
     return TRUE;
 }
@@ -352,9 +505,14 @@ static GdkFilterReturn hotkey(GdkXEvent *native, GdkEvent *event, gpointer data)
     XEvent *x = native;
     if (profile == NO_KEYS || x->type != KeyPress || x->xkey.window != DefaultRootWindow(x->xkey.display))
         return GDK_FILTER_CONTINUE;
-    if ((x->xkey.state & ~ignored & 255) != masks[profile]) return GDK_FILTER_CONTINUE;
+    unsigned mods = x->xkey.state & ~ignored & 255;
+    if (hide_key && x->xkey.keycode == hide_key && mods == (profile == 3 ? ShiftMask : masks[profile])) {
+        if (available()) leafText(PL_KEY, 0, "toggle", 0);
+        return GDK_FILTER_REMOVE;
+    }
+    if (mods != masks[profile]) return GDK_FILTER_CONTINUE;
     for (int i = 0; i < 2; i++) if (x->xkey.keycode == keys[i]) {
-        command(i + 1, FALSE);
+        if (!i || (available() && !sendLeaf(PL_RECOVER, 0))) command(i + 1, FALSE);
         return GDK_FILTER_REMOVE;
     }
     return GDK_FILTER_CONTINUE;
@@ -371,6 +529,7 @@ static void initialize_keys(void) {
     gchar *dir = g_build_filename(g_get_user_config_dir(), APP_ID, NULL);
     g_mkdir_with_parents(dir, 0700);
     config_path = g_build_filename(dir, "preferences.ini", NULL);
+    sendLeaf(PL_STARTUP, 0, .text = dir);
     g_free(dir);
     GKeyFile *file = g_key_file_new();
     first = !g_key_file_load_from_file(file, config_path, G_KEY_FILE_NONE, NULL);
@@ -405,7 +564,8 @@ static GtkWidget *action(GtkWidget *parent, const char *title, int tag) {
 static void menu(GdkEvent *event) {
     GtkWidget *popup = gtk_menu_new();
     const char *hint = wayland ? "Wayland  ·  系统截图门户" : fallback ?
-        (profile == NO_KEYS ? "快捷键被占用，请用菜单" : "快捷键冲突，已临时改键") : "Pinleaf  ·  拖动框选，回车复制";
+        (profile == NO_KEYS ? "快捷键被占用，请用菜单" : "快捷键冲突，已临时改键") : tray && gtk_status_icon_is_embedded(tray) ?
+        "Pinleaf  ·  左键截图，中键贴图，右键菜单" : "Pinleaf  ·  拖动框选，回车复制";
     gtk_widget_set_sensitive(item(popup, hint, NULL, NULL), FALSE);
     item(popup, NULL, NULL, NULL);
     char *capture = g_strdup_printf("区域截图    %s", labels[profile][0]);
@@ -413,7 +573,7 @@ static void menu(GdkEvent *event) {
     action(popup, capture, CAPTURE);
     action(popup, paste, PASTE);
     g_free(capture); g_free(paste);
-    gtk_widget_set_sensitive(action(popup, "关闭所有贴图", CLOSE_ALL), g_hash_table_size(pins) > 0);
+    gtk_widget_set_sensitive(action(popup, "关闭所有贴图", CLOSE_ALL), leafText(PL_QUERY, 0, "count", 0) > 0);
     item(popup, NULL, NULL, NULL);
     if (!wayland) {
         GtkWidget *sub = gtk_menu_new();
@@ -429,6 +589,7 @@ static void menu(GdkEvent *event) {
         }
         gtk_menu_item_set_submenu(GTK_MENU_ITEM(item(popup, "快捷键", NULL, NULL)), sub);
     }
+    append_choices(popup, boardChoices, 0);
     action(popup, "使用说明…", HELP);
     item(popup, NULL, NULL, NULL);
     action(popup, "退出 Pinleaf", QUIT);
@@ -558,9 +719,8 @@ static void request_paste(void) {
 
 static void command(int action, gboolean wait_for_menu) {
     if (action == QUIT && !busy) {
+        sendLeaf(PL_SHUTDOWN, 0);
         quitting = TRUE;
-        sendLeaf(PL_CLOSE, 0);
-        sendLeaf(PL_CLOSE_PINS, 0);
         gtk_main_quit();
         return;
     }
@@ -579,10 +739,11 @@ static void command(int action, gboolean wait_for_menu) {
         case HELP:
             pl_report(wayland ?
                 "Wayland 由系统门户确认截图。可将 pinleaf --capture 与 pinleaf --paste 绑定到桌面快捷键。\n\n"
-                "拖动框选，回车复制，P 贴图，S 保存，Esc 取消。右键贴图查看更多操作。置顶和位置由合成器决定。" :
+                "拖动框选，回车复制，P 贴图，S 保存，Esc 取消。Shift + S 快存。Alt 放大，C 取色。右键贴图查看更多操作，使用“更多”找回或切换分组。置顶和位置由合成器决定。" :
                 "指针所在屏幕拖动框选，回车或双击复制，P 贴图，S 保存，Esc 取消。\n\n"
-                "R 矩形 · A 箭头 · B 画笔 · T 文字 · M 马赛克 · V 移动。I 调整颜色和粗细，Z/Y 撤销重做，H 收起工具条。\n\n"
-                "拖动贴图移动，滚轮缩放，Shift 加滚轮调透明度，右键查看更多操作。Esc 关闭当前贴图。");
+                "R 矩形 · A 箭头 · L 折线 · B 画笔 · T 文字 · M 马赛克 · V 移动。I 调整颜色和粗细，Z/Y 撤销重做，H 收起工具条。\n\n"
+                "拖动贴图移动，滚轮缩放，按住 Shift 滚动调透明度。按 1 / 2 旋转，3 / 4 镜像。Esc 关闭当前贴图，贴图快捷键优先找回。\n\n"
+                "Alt 放大，C 取色。Shift + S 快存到图片文件夹的 Pinleaf 目录。截图回放和重启恢复默认关闭。");
             break;
         case MENU: {
             GdkEvent *event = gtk_get_current_event();
@@ -600,9 +761,18 @@ static void command(int action, gboolean wait_for_menu) {
     }
 }
 
-static void open_tray(GtkStatusIcon *status, gpointer data) { (void)status; (void)data; menu(NULL); }
+static void open_tray(GtkStatusIcon *status, gpointer data) {
+    (void)status; (void)data;
+    command(CAPTURE, TRUE);
+}
+static gboolean tray_middle(GtkStatusIcon *status, GdkEventButton *event, gpointer data) {
+    (void)status; (void)data;
+    if (event->button != 2) return FALSE;
+    if (event->type == GDK_BUTTON_PRESS) command(PASTE, FALSE);
+    return TRUE;
+}
 static void tray_button(GtkStatusIcon *status, guint button, guint time, gpointer data) {
-    (void)button; (void)time; open_tray(status, data);
+    (void)status; (void)data; (void)button; (void)time; menu(NULL);
 }
 static void tray_changed(GObject *object, GParamSpec *spec, gpointer data) {
     (void)object; (void)spec; (void)data;
@@ -643,7 +813,8 @@ int pl_run(int start, LeafCallback callback) {
     if (!wayland) {
         tray = gtk_status_icon_new_from_pixbuf(icon);
         gtk_status_icon_set_title(tray, "Pinleaf");
-        gtk_status_icon_set_tooltip_text(tray, "Pinleaf · 区域截图与贴图");
+        gtk_status_icon_set_tooltip_text(tray, "Pinleaf · 左键截图，中键贴图，右键菜单");
+        g_signal_connect(tray, "button-press-event", G_CALLBACK(tray_middle), NULL);
         g_signal_connect(tray, "activate", G_CALLBACK(open_tray), NULL);
         g_signal_connect(tray, "popup-menu", G_CALLBACK(tray_button), NULL);
         g_signal_connect(tray, "notify::embedded", G_CALLBACK(tray_changed), NULL);

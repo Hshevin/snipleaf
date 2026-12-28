@@ -98,7 +98,9 @@ def main():
         out.mkdir(parents=True, exist_ok=True)
         icons = ROOT / "tmp/assets"
         icons.mkdir(parents=True, exist_ok=True)
-        env = dict(os.environ, PINLEAF_CHECKS=str(out), PINLEAF_ICONS=str(icons))
+        test_home = out / "pinleaf-private-test"
+        test_home.mkdir(exist_ok=True)
+        env = dict(os.environ, PINLEAF_CHECKS=str(out), PINLEAF_ICONS=str(icons), PINLEAF_TEST_HOME=str(test_home))
         for core in (True, False):
             subprocess.run([binary(host, test=True, core=core)], cwd=ROOT, env=env, check=True)
         gradle(args, "-p", "examples/consumer", f"-PmarkiSource={MARKI}",

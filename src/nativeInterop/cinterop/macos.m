@@ -78,11 +78,13 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, id target, SEL action
 @interface LeafView : NSView <NSWindowDelegate>
 @property int number;
 @property CGFloat wheel;
+@property NSTrackingArea *tracking;
 @end
 
 @interface LeafApp : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @property NSMutableDictionary<NSNumber *, LeafPanel *> *windows;
 @property NSStatusItem *status;
+@property id middleMonitor;
 @property BOOL busy;
 @property BOOL testing;
 @property BOOL suspended;
@@ -93,7 +95,32 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, id target, SEL action
 - (void)trigger:(int)action;
 - (void)permissionHelp;
 - (void)showMenu;
+- (void)choose:(NSMenuItem *)item;
 @end
+
+static EventHotKeyRef hotkeys[3];
+static void appendChoices(NSMenu *menu, const LeafChoice *choices, int number) {
+    menu.autoenablesItems = NO;
+    for (const LeafChoice *entry = choices; entry->label; ++entry) {
+        if (!entry->label[0]) { [menu addItem:NSMenuItem.separatorItem]; continue; }
+        NSString *title = @(leafTitle(entry));
+        if (!number && hotkeys[2] && entry->key && !strcmp(entry->key, "toggle")) {
+            NSString *keys = app.profile == 3 ? @"⇧F3" : (app.profile == 0 ? @"⌃⌥H" : @"⌃⇧H");
+            title = [title stringByAppendingFormat:@"    %@", keys];
+        }
+        NSMenuItem *item = menuItem(menu, title, app, @selector(choose:), number);
+        if (entry->children) {
+            NSMenu *sub = [[NSMenu alloc] initWithTitle:title];
+            appendChoices(sub, entry->children, number);
+            item.submenu = sub;
+        } else {
+            int flags = leafFlags(number, entry);
+            item.representedObject = @(entry->key);
+            item.enabled = !(flags & PL_DISABLED);
+            if (flags & PL_CHECKED) item.state = NSControlStateValueOn;
+        }
+    }
+}
 
 @implementation LeafView
 - (BOOL)isFlipped { return YES; }
@@ -114,27 +141,49 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, id target, SEL action
 
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor]; }
 
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_tracking) [self removeTrackingArea:_tracking];
+    _tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow |
+            NSTrackingInVisibleRect owner:self userInfo:nil];
+    [self addTrackingArea:_tracking];
+}
+
+- (void)inspect:(NSPoint)p flags:(int)flags {
+    sendLeaf(PL_POINTER, _number, flags, p.x, p.y, self.bounds.size.width, self.bounds.size.height);
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    if (modifiers(event) & PL_ALT) [self inspect:[self convertPoint:event.locationInWindow fromView:nil] flags:PL_ALT];
+}
+- (void)mouseEntered:(NSEvent *)event { [self mouseMoved:event]; }
+- (void)mouseExited:(NSEvent *)event { [self inspect:NSZeroPoint flags:0]; }
+- (void)windowDidResignKey:(NSNotification *)notification { [self inspect:NSZeroPoint flags:0]; }
+- (void)flagsChanged:(NSEvent *)event {
+    int flags = modifiers(event);
+    if (event.keyCode == kVK_Option || event.keyCode == kVK_RightOption)
+        [self inspect:[self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil] flags:flags];
+    if ((event.keyCode == kVK_Shift || event.keyCode == kVK_RightShift) && (flags & PL_SHIFT))
+        leafText(PL_KEY, _number, "shift", flags);
+}
+
 - (void)mouseDown:(NSEvent *)event {
     [self.window makeKeyAndOrderFront:nil];
-    if (event.clickCount >= 2) sendLeaf(PL_KEY, _number, .text = "reset");
+    if (event.clickCount >= 2) leafText(PL_KEY, _number, modifiers(event) & PL_SHIFT ? "thumbnail" : "close", 0);
     else [self.window performWindowDragWithEvent:event];
+}
+- (void)otherMouseDown:(NSEvent *)event {
+    if (event.buttonNumber == 2) leafText(PL_KEY, _number, "reset", 0);
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
     [self.window makeKeyAndOrderFront:nil];
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Pinleaf"];
-    NSArray *labels = @[@"复制原图    ⌘C", @"另存为 PNG…    ⌘S", @"放大    +", @"缩小    −", @"提高不透明度    ↑",
-        @"降低不透明度    ↓", @"复原大小与透明度    0", @"关闭贴图    Esc"];
-    for (NSInteger i = 0; i < (NSInteger)labels.count; i++) {
-        if (i == 2 || i == 7) [menu addItem:NSMenuItem.separatorItem];
-        menuItem(menu, labels[i], self, @selector(pinAction:), i);
-    }
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    sendLeaf(PL_CONTEXT, _number, 0, p.x, p.y, self.bounds.size.width, self.bounds.size.height);
+    appendChoices(menu, pinChoices, _number);
     [NSMenu popUpContextMenu:menu withEvent:event forView:self];
-}
-
-- (void)pinAction:(NSMenuItem *)item {
-    const char *keys[] = {"copy", "save", "+", "-", "up", "down", "reset", "close"};
-    sendLeaf(PL_KEY, _number, .text = keys[item.tag]);
 }
 
 - (void)scrollWheel:(NSEvent *)event {
@@ -209,7 +258,7 @@ void pl_close(int id) {
 
 int pl_present(int id, int mode, double x, double y, double width, double height, double opacity) {
     LeafPanel *pin = app.windows[@(id)];
-    NSScreen *screen = mode == PL_FROM_SCREEN ? screenAt(NSMakePoint(x, -y - .01)) : (pin.screen ?: pointerScreen());
+    NSScreen *screen = (mode == PL_FROM_SCREEN || mode == PL_REOPEN) ? screenAt(NSMakePoint(x, -y - .01)) : (pin.screen ?: pointerScreen());
     if (!screen) return 0;
     NSRect work = screen.visibleFrame;
     NSRect frame = NSMakeRect(0, 0, MAX(1, width), MAX(1, height));
@@ -218,7 +267,7 @@ int pl_present(int id, int mode, double x, double y, double width, double height
         NSRect old = pin.frame;
         frame.origin.x = old.origin.x + x * (old.size.width - frame.size.width);
         frame.origin.y = old.origin.y + (1 - y) * (old.size.height - frame.size.height);
-    } else if (mode == PL_FROM_SCREEN) {
+    } else if (mode == PL_FROM_SCREEN || mode == PL_REOPEN) {
         frame.origin.x = x;
         frame.origin.y = -y - frame.size.height;
     } else {
@@ -248,8 +297,23 @@ int pl_present(int id, int mode, double x, double y, double width, double height
     return 1;
 }
 
+int pl_geometry(int id, LeafGeometry *geometry) {
+    LeafPanel *pin = app.windows[@(id)];
+    if (!pin) return 0;
+    NSRect frame = pin.frame;
+    *geometry = (LeafGeometry){NSMinX(frame), -NSMaxY(frame), pin.backingScaleFactor};
+    return 1;
+}
+void pl_invalidate(int id) { app.windows[@(id)].contentView.needsDisplay = YES; }
+
 static NSPasteboard *board(void) {
     return app.testing ? app.privateBoard : NSPasteboard.generalPasteboard;
+}
+
+int pl_copy_text(const char *text) {
+    NSPasteboard *pb = board();
+    [pb clearContents];
+    return [pb setString:@(text) forType:NSPasteboardTypeString];
 }
 
 int pl_copy(const void *rgba, int width, int height) {
@@ -277,6 +341,49 @@ static int fromBoard(void) {
     if (!data.length || data.length > 134217728) return 0;
     return sendLeaf(PL_PNG, 0, 0, screen.backingScaleFactor, 0, screen.visibleFrame.size.width,
         screen.visibleFrame.size.height, (int)data.length, 0, (void *)data.bytes);
+}
+
+static NSString *folder(NSSearchPathDirectory kind) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *base = [fm URLsForDirectory:kind inDomains:NSUserDomainMask].firstObject;
+    NSURL *url = [base URLByAppendingPathComponent:@"Pinleaf" isDirectory:YES];
+    if (url && [fm createDirectoryAtURL:url withIntermediateDirectories:YES
+        attributes:@{NSFilePosixPermissions:@0700} error:nil]) return url.path;
+    return nil;
+}
+
+int pl_quick(void) {
+    if (app.testing) return -1;
+    NSString *path = folder(NSPicturesDirectory);
+    if (!path) return -1;
+    NSDateFormatter *fmt = [NSDateFormatter new];
+    fmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    fmt.dateFormat = @"yyyy-MM-dd HH.mm.ss.SSS";
+    NSString *stamp = [fmt stringFromDate:NSDate.date];
+    for (int i = 0; i < 100; ++i) {
+        NSString *name = [NSString stringWithFormat:@"Pinleaf %@-%02d.png", stamp, i];
+        NSString *file = [path stringByAppendingPathComponent:name];
+        if (!pl_reserve(file.UTF8String)) continue;
+        if (sendLeaf(PL_SAVE, 0, .text = file.UTF8String)) return 1;
+        pl_remove(file.UTF8String);
+        break;
+    }
+    return -1;
+}
+
+int pl_confirm(const char *message) {
+    if (app.testing) return 0;
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Pinleaf";
+    alert.informativeText = @(message);
+    [alert addButtonWithTitle:@"取消"];
+    [alert addButtonWithTitle:@"确认"];
+    alert.window.level = NSPopUpMenuWindowLevel + 2;
+    app.busy = YES;
+    [NSApp activate];
+    BOOL accepted = [alert runModal] == NSAlertSecondButtonReturn;
+    app.busy = NO;
+    return accepted;
 }
 
 int pl_choose(int id) {
@@ -323,14 +430,13 @@ static const UInt32 keys[][2] = {
     {kVK_ANSI_1, kVK_ANSI_2}, {kVK_F1, kVK_F3}
 };
 static const UInt32 masks[] = {controlKey | optionKey, controlKey | shiftKey, controlKey | shiftKey, 0};
-static EventHotKeyRef hotkeys[2];
 static EventHandlerRef handler;
 static NSArray<NSArray<NSString *> *> *keyTitles(void) {
     return @[@[@"⌃⌥A", @"⌃⌥V"], @[@"⌃⇧A", @"⌃⇧V"], @[@"⌃⇧1", @"⌃⇧2"], @[@"F1", @"F3"], @[@"", @""]];
 }
 
 static void unbind(void) {
-    for (int i = 0; i < 2; i++) if (hotkeys[i]) { UnregisterEventHotKey(hotkeys[i]); hotkeys[i] = NULL; }
+    for (int i = 0; i < 3; i++) if (hotkeys[i]) { UnregisterEventHotKey(hotkeys[i]); hotkeys[i] = NULL; }
 }
 
 static BOOL bindProfile(int index) {
@@ -344,6 +450,9 @@ static BOOL bindProfile(int index) {
             return NO;
         }
     }
+    EventHotKeyID hide = {'PLef', 3};
+    RegisterEventHotKey(index == 3 ? kVK_F3 : kVK_ANSI_H, index == 3 ? shiftKey : masks[index],
+        hide, GetApplicationEventTarget(), 0, &hotkeys[2]);
     return YES;
 }
 
@@ -364,7 +473,10 @@ static OSStatus hotkey(EventHandlerCallRef next, EventRef event, void *unused) {
     EventHotKeyID key;
     if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL,
         sizeof key, NULL, &key) != noErr || key.signature != 'PLef') return eventNotHandledErr;
-    [app trigger:(int)key.id];
+    if (!app.busy && !app.suspended && activeSession() && !sendLeaf(PL_BUSY, 0)) {
+        if (key.id == 3) leafText(PL_KEY, 0, "toggle", 0);
+        else if (key.id != 2 || !sendLeaf(PL_RECOVER, 0)) [app trigger:(int)key.id];
+    }
     return noErr;
 }
 
@@ -372,17 +484,27 @@ static OSStatus hotkey(EventHandlerCallRef next, EventRef event, void *unused) {
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     self.status = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     self.status.button.image = statusIcon();
-    self.status.button.toolTip = @"Pinleaf · 区域截图与贴图";
+    self.status.button.toolTip = @"Pinleaf · 左键截图，中键贴图，右键打开菜单";
     [self.status.button setAccessibilityLabel:@"Pinleaf 截图菜单"];
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Pinleaf"];
-    menu.delegate = self;
-    menu.autoenablesItems = NO;
-    self.status.menu = menu;
+    self.status.button.target = self;
+    self.status.button.action = @selector(statusClick:);
+    [self.status.button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
+    // Local events in the status button only. No input-monitoring permission.
+    self.middleMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskOtherMouseUp
+        handler:^NSEvent *(NSEvent *event) {
+            NSStatusBarButton *button = app.status.button;
+            if (event.buttonNumber == 2 && event.window == button.window &&
+                NSPointInRect([button convertPoint:event.locationInWindow fromView:nil], button.bounds)) {
+                [app trigger:PL_START_PASTE];
+                return nil;
+            }
+            return event;
+        }];
     EventTypeSpec type = {kEventClassKeyboard, kEventHotKeyPressed};
     InstallApplicationEventHandler(hotkey, 1, &type, NULL, &handler);
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
     configure((int)[prefs integerForKey:@"shortcutPair"]);
-    [self menuNeedsUpdate:menu];
+    sendLeaf(PL_STARTUP, 0, .text = folder(NSApplicationSupportDirectory).UTF8String);
     NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
     for (NSString *name in @[NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceScreensDidSleepNotification,
                               NSWorkspaceWillSleepNotification])
@@ -400,31 +522,48 @@ static OSStatus hotkey(EventHandlerCallRef next, EventRef event, void *unused) {
     }
 }
 
-- (void)showMenu { if (!_suspended && activeSession()) [self.status.button performClick:nil]; }
+- (void)statusClick:(id)sender {
+    NSEvent *event = NSApp.currentEvent;
+    if (event.type == NSEventTypeLeftMouseUp && !(event.modifierFlags & NSEventModifierFlagControl))
+        [self trigger:PL_START_CAPTURE];
+    else [self showMenu];
+}
+- (void)showMenu {
+    if (_suspended || _busy || !activeSession()) return;
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Pinleaf"];
+    menu.autoenablesItems = NO;
+    [self menuNeedsUpdate:menu];
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, -2) inView:self.status.button];
+}
+- (void)choose:(NSMenuItem *)item {
+    if (!self.busy && !self.suspended && !sendLeaf(PL_BUSY, 0) && item.representedObject)
+        leafText(PL_KEY, (int)item.tag, [item.representedObject UTF8String], 0);
+}
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
     [self showMenu];
     return NO;
 }
 - (void)applicationWillTerminate:(NSNotification *)notification {
-    sendLeaf(PL_CLOSE, 0);
+    sendLeaf(PL_SHUTDOWN, 0);
+    if (_middleMonitor) [NSEvent removeMonitor:_middleMonitor];
     unbind();
     if (handler) { RemoveEventHandler(handler); handler = NULL; }
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
     [NSDistributedNotificationCenter.defaultCenter removeObserver:self];
     [NSStatusBar.systemStatusBar removeStatusItem:_status];
-    for (NSNumber *number in _windows.allKeys) sendLeaf(PL_CLOSE, number.intValue);
+
 }
 
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     [menu removeAllItems];
     NSArray *titles = keyTitles()[_profile];
     NSString *help = _fallback ? (_profile == 4 ? @"快捷键被占用，请用菜单操作" : @"快捷键冲突，已临时改键") :
-        @"Pinleaf    ·    拖动框选，回车复制";
+        @"Pinleaf    ·    左键截图，中键贴图，右键菜单";
     menuItem(menu, help, nil, nil, 0).enabled = NO;
     [menu addItem:NSMenuItem.separatorItem];
     menuItem(menu, [NSString stringWithFormat:@"区域截图    %@", titles[0]], self, @selector(perform:), 1);
     menuItem(menu, [NSString stringWithFormat:@"从剪贴板贴图    %@", titles[1]], self, @selector(perform:), 2);
-    NSUInteger count = _windows.count;
+    NSUInteger count = leafText(PL_QUERY, 0, "count", 0);
     NSString *close = count ? [NSString stringWithFormat:@"关闭所有贴图（%lu）", (unsigned long)count] : @"关闭所有贴图";
     menuItem(menu, close, self, @selector(perform:), 3).enabled = count > 0;
     [menu addItem:NSMenuItem.separatorItem];
@@ -436,6 +575,7 @@ static OSStatus hotkey(EventHandlerCallRef next, EventRef event, void *unused) {
         menuItem(sub, label, self, @selector(setPair:), i).state = i == _profile ? NSControlStateValueOn : NSControlStateValueOff;
     }
     menuItem(menu, @"快捷键", nil, nil, 0).submenu = sub;
+    appendChoices(menu, boardChoices, 0);
     menuItem(menu, @"使用说明…", self, @selector(perform:), 4);
     [menu addItem:NSMenuItem.separatorItem];
     menuItem(menu, @"退出 Pinleaf", NSApp, @selector(terminate:), 0);
@@ -455,8 +595,8 @@ static OSStatus hotkey(EventHandlerCallRef next, EventRef event, void *unused) {
         else if (tag == 3) sendLeaf(PL_CLOSE_PINS, 0);
         else pl_report("在指针所在的屏幕拖动框选。回车或双击复制，P 贴图，S 保存，Esc 取消。\n\n"
             "V 移动 · R 矩形 · A 箭头 · B 画笔 · T 文字 · M 马赛克。I 调整颜色和粗细，⌘Z 撤销，⇧⌘Z 重做。方向键微调，H 收起工具条。\n\n"
-            "拖动贴图移动，滚轮缩放，按住 ⇧ 滚动调透明度。右键查看更多操作，Esc 仅关闭当前贴图。\n\n"
-            "仅在你操作时截屏或读取剪贴板。图像只在本机处理，不保存历史。");
+            "拖动贴图移动，滚轮缩放，按住 ⇧ 滚动调透明度。按 1 / 2 旋转，3 / 4 镜像。Esc 关闭当前贴图，贴图快捷键优先找回。\n\n"
+            "L 画折线，右键结束，Alt 放大，C 取色。Shift + S 快捷保存到图片目录。截图回放和重启恢复默认关闭。");
     });
 }
 

@@ -1,7 +1,7 @@
 plugins { kotlin("multiplatform") }
 
 group = "io.github.hshevin"
-version = "0.1.0"
+version = "0.2.0"
 
 // The test-only mode never enters an application or composite build.
 val hiddenMac = gradle.parent == null && providers.gradleProperty("verifyHiddenMac").orNull == "true"

@@ -13,7 +13,7 @@ class PinTest {
         assertEquals(.15, p1.opacity)
         assertEquals(16.0, p1.zoom)
         assertContentEquals(before, p1.image.copyRgba())
-        p1.reset()
+        p1.reset(2.0)
         assertEquals(Pt(180.0, 120.0), p1.size)
         p1.close()
         assertTrue(p1.image.isClosed)

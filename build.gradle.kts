@@ -1,7 +1,7 @@
 plugins { kotlin("multiplatform") }
 
 group = "io.github.hshevin"
-version = "0.1.0"
+version = "0.2.0"
 
 val bindings = file("src/nativeInterop/cinterop")
 val linuxRoot = providers.gradleProperty("linuxSysroot").orNull?.let { file(it).absolutePath }.orEmpty()
@@ -23,7 +23,7 @@ fun appleHost(verify: Boolean): TaskProvider<Exec> {
     val task = if (verify) "compileAppKitTest" else "compileAppKit"
     return tasks.register<Exec>(task) {
         val obj = layout.buildDirectory.file("host/$task.o").get().asFile
-        inputs.files(bindings.resolve("macos.m"), bindings.resolve("leaf.h"), bindings.resolve("events.h"))
+        inputs.files(bindings.resolve("macos.m"), bindings.resolve("leaf.h"), bindings.resolve("events.h"), bindings.resolve("files.h"), bindings.resolve("menus.h"))
         if (verify) inputs.file(bindings.resolve("macos-test.h"))
         outputs.file(obj)
         doFirst { obj.parentFile.mkdirs() }
@@ -56,7 +56,7 @@ kotlin {
             }
         }
         tasks.named(bridge.interopProcessingTaskName) {
-            inputs.files(bindings.resolve("leaf.h"), bindings.resolve("events.h"))
+            inputs.files(bindings.resolve("leaf.h"), bindings.resolve("events.h"), bindings.resolve("files.h"), bindings.resolve("menus.h"))
             if (!mac) inputs.file(nativeSource)
         }
         target.binaries.executable {
@@ -84,7 +84,7 @@ kotlin {
         }
     }
     sourceSets {
-        commonMain.dependencies { implementation("io.github.hshevin:pinleaf-core:0.1.0") }
+        commonMain.dependencies { implementation("io.github.hshevin:pinleaf-core:0.2.0") }
         commonTest.dependencies { implementation(kotlin("test")) }
     }
 }

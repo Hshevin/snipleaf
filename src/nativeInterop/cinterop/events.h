@@ -14,3 +14,6 @@ static int sendLeaf(int kind, int id, int flags = 0, double x = 0, double y = 0,
 #else
 #define sendLeaf(...) dispatchLeaf(&(LeafEvent){ .kind = __VA_ARGS__ })
 #endif
+
+#include "files.h"
+#include "menus.h"

@@ -51,16 +51,84 @@ internal fun runDesktop(start: Int): Int {
 
 private fun LeafEvent.has(bit: UInt) = flags.toUInt() and bit != 0u
 
-private class Desktop : AutoCloseable {
+private class Desktop : AutoCloseable, PinWindows {
     private var capture: CaptureSession? = null
     private var export: RasterImage? = null
-    private val tools = DesktopTools(save = { save(0, it) }, copy = ::copy)
-    private var next = 1
-    private val pins = mutableMapOf<Int, Pin>()
+    private val tools = DesktopTools(save = { save(0, it) }, copy = ::copy).also {
+        it.quickSave = { image -> save(0, image, quick = true) }
+        it.copyColor = ::copyText
+    }
+    private var files: LocalFiles? = null
+    private var preferences = Preferences()
+    private val board = PinBoard(this)
+    private var stopped = false
+
+    private fun applySettings(value: Preferences) {
+        preferences = value
+        tools.cancelOnBlur = value.cancelOnBlur
+        tools.replay.limit = value.replay
+        board.recovery = value.recovery
+    }
+
+    private fun changeSettings(value: Preferences) {
+        if (value == preferences) return
+        if (files?.save(value) != true) {
+            pl_report("无法保存选项。请检查应用数据目录的权限和空间。")
+            return
+        }
+        applySettings(value)
+    }
+
+    private fun start(path: String) {
+        if (path.isBlank()) return
+        val local = LocalFiles(path)
+        files = local
+        applySettings(local.preferences())
+        if (preferences.keepPins && !local.resumePins(board))
+            pl_report("上次贴图未能完整恢复或清理。请检查本地应用数据目录及图片大小。")
+    }
+
+    private fun stop() {
+        if (stopped) return
+        stopped = true
+        capture?.cancel()
+        if (preferences.keepPins && files?.suspendPins(board) != true)
+            pl_report("未能保留贴图。最多支持 64 张、合计 9600 万像素，请检查可用空间。")
+        close()
+    }
+
+    private fun capture() {
+        capture = captureForDesktop(tools) { result ->
+            capture = null
+            if (stopped) {
+                if (result is CaptureResult.Confirmed) result.image.close()
+                return@captureForDesktop
+            }
+            pl_completed()
+            when (result) {
+                is CaptureResult.Confirmed -> {
+                    val position = tools.placement
+                    val image = result.image
+                    if (position == null) image.use(tools.replay::remember)
+                    else if (board.add(image, Pt(position.w, position.h), position.topLeft))
+                        tools.replay.remember(image)
+                    else pl_report("无法创建贴图。请关闭部分贴图后重试。")
+                }
+                CaptureResult.Cancelled -> Unit
+                is CaptureResult.Failed -> pl_report(result.message)
+                is CaptureResult.Unavailable -> pl_report(result.message)
+                is CaptureResult.PermissionDenied -> pl_denied(result.message)
+            }
+        }
+    }
 
     fun handle(event: LeafEvent): Int = with(event) {
         val type = kind.toUInt()
+        val key = text?.toKString().orEmpty()
         when (type) {
+            PL_STARTUP -> { start(key); return 1 }
+            PL_SHUTDOWN -> { stop(); return 1 }
+            PL_QUERY -> return query(id, key)
             PL_BRAND -> {
                 val n = a
                 if (n !in 8..1024 || data == null) return 0
@@ -70,26 +138,16 @@ private class Desktop : AutoCloseable {
                 return 1
             }
             PL_CAPTURE -> {
-                if (capture != null) return 0
-                capture = captureForDesktop(tools) { result ->
-                    capture = null
-                    pl_completed()
-                    when (result) {
-                        is CaptureResult.Confirmed -> {
-                            val position = tools.placement
-                            if (position == null) result.image.close()
-                            else if (!present(result.image, Pt(position.w, position.h), position.topLeft))
-                                pl_report("无法创建贴图。请关闭部分贴图后重试。")
-                        }
-                        CaptureResult.Cancelled -> Unit
-                        is CaptureResult.Failed -> pl_report(result.message)
-                        is CaptureResult.Unavailable -> pl_report(result.message)
-                        is CaptureResult.PermissionDenied -> pl_denied(result.message)
-                    }
-                }
+                if (capture != null || stopped) return 0
+                capture()
                 return 1
             }
-            PL_BUSY -> return if (capture != null) 1 else 0
+            PL_BUSY -> return if (capture != null || export != null || stopped) 1 else 0
+            PL_RECOVER -> {
+                if (!board.canRecover) return 0
+                showResult(board.recover())
+                return 1
+            }
             PL_PASTE, PL_PNG -> {
                 if (capture != null || data == null || width <= 0 || height <= 0) return 0
                 val image = if (type == PL_PNG) {
@@ -99,59 +157,130 @@ private class Desktop : AutoCloseable {
                     memcpy(pixels, data, (stride * b).toULong())
                 }
                 val scale = minOf(1 / max(1.0, x), width * .82 / image.width, height * .82 / image.height)
-                return if (present(image, Pt(image.width * scale, image.height * scale), null)) 1 else 0
+                return if (board.add(image, Pt(image.width * scale, image.height * scale), null)) 1 else 0
             }
-            PL_CLOSE_PINS -> {
-                for (pin in pins.keys.toList()) dismiss(pin)
-                return 1
-            }
-            PL_CLOSE -> { if (id == 0) capture?.cancel() else dismiss(id); return 1 }
+            PL_CLOSE_PINS -> { board.closeAll(); return 1 }
+            PL_CLOSE -> { if (id == 0) capture?.cancel() else board.dismiss(id); return 1 }
             PL_PAINT -> {
                 if (data == null || width <= 0 || height <= 0) return 0
-                drawStandalone(data!!) { c -> pins[id]?.paint(c, width, height) }
+                drawStandalone(data!!) { c -> board[id]?.paint(c, width, height) }
                 return 1
             }
-            PL_SAVE -> {
-                val path = text?.toKString() ?: return 0
-                return if (export?.writePng(path) == true) 1 else 0
-            }
+            PL_SAVE -> return if (export?.writePng(key) == true) 1 else 0
         }
-
         val mods = Mods(has(PL_SHIFT), has(PL_PRIMARY), has(PL_ALT))
-        val key = text?.toKString().orEmpty()
+        if (type == PL_KEY && control(id, key)) return 1
+        val pin = board[id] ?: return 0
         val point = Pt(x, y)
-        if (id > 0) {
-            val pin = pins[id] ?: return 0
-            fun adjust(center: Pt) {
-                pl_present(id, PL_ADJUST.toInt(), center.x, center.y, pin.size.x, pin.size.y, pin.opacity)
+        fun adjust(center: Pt = Pt(.5, .5)) {
+            pl_present(id, PL_ADJUST.toInt(), center.x, center.y, pin.size.x, pin.size.y, pin.opacity)
+        }
+        when (type) {
+            PL_CONTEXT -> pin.menuAt(point, width, height)
+            PL_POINTER -> {
+                val redraw = if (mods.alt) pin.inspect(point, width, height) else pin.stopInspecting()
+                if (redraw) pl_invalidate(id)
             }
-            if (type == PL_SCROLL) {
+            PL_SCROLL -> {
                 pin.adjust(a / 120.0, mods.shift || mods.primary || mods.alt)
                 adjust(point)
-            } else if (type == PL_KEY) when (key) {
-                "escape", "w", "close" -> dismiss(id)
-                "c", "copy" -> copy(pin.image)
-                "s", "save" -> save(id, pin.image)
-                "0", "reset" -> { pin.reset(); adjust(Pt(.5, .5)) }
+            }
+            PL_KEY -> when (key) {
+                "escape", "w", "close", "destroy" -> board.dismiss(id, key == "destroy" || key == "escape" && mods.shift)
+                "c", "copy" -> if (key == "c" && !mods.primary && (pin.inspecting || mods.alt)) {
+                    pin.copyColor(::copyText)
+                    pl_invalidate(id)
+                } else pin.export(::copy)
+                "pixel" -> pin.contextColor?.let(::copyText)
+                "shift" -> if (pin.inspecting) { pin.switchFormat(); pl_invalidate(id) }
+                "s", "save" -> pin.export { save(id, it, quick = mods.shift) }
+                "0", "reset" -> { pin.reset(geometry(id)?.second ?: 1.0); adjust() }
+                "1", "2" -> { pin.rotate(key == "2"); adjust() }
+                "3", "4" -> { pin.flip(key == "4"); pl_invalidate(id) }
+                "thumbnail" -> { pin.toggleThumbnail(); adjust() }
                 "+", "=", "-", "up", "down" -> {
-                    pin.adjust(if (key == "-" || key == "down") -1.0 else 1.0, key == "up" || key == "down")
-                    adjust(Pt(.5, .5))
+                    pin.adjust(if (key == "-" || key == "down") -1.0 else 1.0,
+                        mods.primary || key == "up" || key == "down")
+                    adjust()
                 }
             }
-            return 1
         }
-
-        return 0
+        return 1
     }
 
-    private fun present(image: RasterImage, size: Pt, origin: Pt?): Boolean {
-        val pin = Pin(image, size)
-        val id = next++
-        pins[id] = pin
-        val mode = if (origin == null) PL_FROM_CLIPBOARD else PL_FROM_SCREEN
-        if (pl_present(id, mode.toInt(), origin?.x ?: 0.0, origin?.y ?: 0.0, pin.size.x, pin.size.y, 1.0) != 0) return true
-        pins.remove(id)?.close()
-        return false
+    private fun query(id: Int, key: String): Int {
+        val value = key.substringAfter('-').toIntOrNull()
+        return when (key) {
+            "count" -> board.count
+            "hidden" -> if (board.hidden) 1 else 0
+            "restore", "forget" -> disabled(!board.canRecover)
+            "toggle" -> disabled(board.count == 0)
+            "pixel" -> disabled(board[id]?.contextColor == null)
+            "thumbnail" -> checked(board[id]?.thumbnail == true)
+            "clear-replay" -> disabled(tools.replay.size == 0)
+            "blur" -> checked(preferences.cancelOnBlur)
+            "persist" -> checked(preferences.keepPins)
+            else -> when (key.substringBefore('-')) {
+                "move" -> checked(board[id]?.group == value)
+                "group" -> checked(board.group == value)
+                "destroy" -> disabled(value != null && !board.hasGroup(value))
+                "recover" -> checked(preferences.recovery == value)
+                "replay" -> checked(preferences.replay == value)
+                else -> 0
+            }
+        }
+    }
+
+    private fun disabled(value: Boolean) = if (value) PL_DISABLED.toInt() else 0
+    private fun checked(value: Boolean) = if (value) PL_CHECKED.toInt() else 0
+
+    private fun showResult(ok: Boolean) {
+        if (!ok) pl_report("未能重新显示贴图。请检查显示器连接后，从贴图分组菜单重试。")
+    }
+
+    private fun control(id: Int, key: String): Boolean {
+        when (key) {
+            "restore" -> if (board.canRecover) showResult(board.recover())
+            "toggle" -> showResult(board.toggle())
+            "clear-replay" -> tools.replay.clear()
+            "forget" -> board.forgetClosed()
+            "blur" -> changeSettings(preferences.copy(cancelOnBlur = !preferences.cancelOnBlur))
+            "persist" -> if (preferences.keepPins || pl_confirm("开启后，正常退出时会在本机保存打开或隐藏的贴图，" +
+                    "下次启动时恢复并清除恢复文件。已关闭的贴图不会保存。要开启吗？") != 0)
+                changeSettings(preferences.copy(keepPins = !preferences.keepPins))
+            else -> {
+                val n = key.substringAfter('-').toIntOrNull() ?: return false
+                when (key.substringBefore('-')) {
+                    "group" -> showResult(board.select(n))
+                    "move" -> board.move(id, n)
+                    "destroy" -> if (pl_confirm("永久移除分组 $n 中的所有贴图？已关闭的贴图也将无法找回。") != 0)
+                        board.destroyGroup(n)
+                    "replay" -> changeSettings(preferences.copy(replay = n))
+                    "recover" -> changeSettings(preferences.copy(recovery = n))
+                    else -> return false
+                }
+            }
+        }
+        return true
+    }
+
+    private fun geometry(id: Int): Pair<Pt, Double>? = memScoped {
+        val frame = alloc<LeafGeometry>()
+        if (pl_geometry(id, frame.ptr) != 0) Pt(frame.x, frame.y) to frame.scale else null
+    }
+
+    override fun locate(id: Int) = geometry(id)?.first
+    override fun open(id: Int, pin: Pin): Boolean {
+        val origin = pin.origin
+        val mode = if (origin == null) PL_FROM_CLIPBOARD else if (pin.reopening) PL_REOPEN else PL_FROM_SCREEN
+        return pl_present(id, mode.toInt(), origin?.x ?: 0.0, origin?.y ?: 0.0, pin.size.x, pin.size.y, pin.opacity) != 0
+    }
+    override fun close(id: Int) = pl_close(id)
+
+    private fun copyText(value: String): Boolean {
+        val ok = pl_copy_text(value) != 0
+        if (!ok) pl_report("无法复制颜色，请重试。")
+        return ok
     }
 
     private fun copy(image: RasterImage): Boolean {
@@ -160,23 +289,19 @@ private class Desktop : AutoCloseable {
         return ok
     }
 
-    private fun save(id: Int, image: RasterImage): Boolean {
+    private fun save(id: Int, image: RasterImage, quick: Boolean = false): Boolean {
         if (export != null) return false
         export = image
-        val result = try { pl_choose(id) } finally { export = null }
-        if (result < 0) pl_report("图片未保存。请检查文件夹权限和剩余空间，换一个位置重试。")
+        val result = try { if (quick) pl_quick() else pl_choose(id) } finally { export = null }
+        if (result < 0) pl_report(if (quick) "无法快捷保存到图片文件夹的 Pinleaf 目录。请按 S 另存为 PNG。"
+            else "图片未保存。请检查文件夹权限和剩余空间，换一个位置重试。")
         return result > 0
-    }
-
-    private fun dismiss(id: Int) {
-        pins.remove(id)?.close() ?: return
-        pl_close(id)
     }
 
     override fun close() {
         capture?.cancel()
         capture = null
-        for (pin in pins.values) pin.close()
-        pins.clear()
+        tools.replay.close()
+        board.close()
     }
 }
