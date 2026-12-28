@@ -214,7 +214,9 @@ static PinleafRegionController *active;
     [_panel orderOut:nil];
     [_panel close];
     _panel = nil;
+#ifndef PINLEAF_HIDDEN_TEST
     [NSCursor.arrowCursor set];
+#endif
     if (restore && NSApp.active) {
         if (_previous.visible && _previous.canBecomeKeyWindow) [_previous makeKeyWindow];
         else if (!_previousApplication.terminated && !_previousApplication.active)
@@ -256,10 +258,15 @@ static PinleafRegionController *active;
     panel.delegate = view;
     panel.initialFirstResponder = view;
     [panel setFrame:frame display:NO];
+#ifdef PINLEAF_HIDDEN_TEST
+    panel.ignoresMouseEvents = YES;
+    [panel makeFirstResponder:view];
+#else
     [NSApp activate];
     [panel makeKeyAndOrderFront:nil];
     [panel makeFirstResponder:view];
     [NSCursor.crosshairCursor set];
+#endif
 }
 
 - (void)frame:(NSRect)screen image:(CGImageRef)image {
@@ -289,6 +296,11 @@ static PinleafRegionController *active;
 }
 
 - (void)begin:(BOOL)synthetic {
+#ifdef PINLEAF_HIDDEN_TEST
+    if (!synthetic) { emitRegion(_token, RG_DENIED, .text = "测试模式禁用系统截屏。"); return; }
+    [self frame:NSMakeRect(-640, 40, 640, 400) image:NULL];
+    return;
+#endif
     if (!NSApp || !NSThread.isMainThread || !activeSession()) {
         emitRegion(_token, RG_UNAVAILABLE, .text = "请在已解锁的图形会话中截屏。");
         return;

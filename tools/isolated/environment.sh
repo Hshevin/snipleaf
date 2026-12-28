@@ -13,7 +13,7 @@ sleep .8
 kill -0 "$xserver"
 openbox >/host/evidence/wm.log 2>&1 &
 sleep .7
-if [ -e /host/screen ]; then cp /host/screen .; chmod +x screen
+if [ -e /host/screen ] && [ ! /host/screen.c -nt /host/screen ]; then cp /host/screen .; chmod +x screen
 else
     gcc -O2 /host/screen.c -o screen $(pkg-config --cflags --libs gtk+-3.0)
     cp screen /host/

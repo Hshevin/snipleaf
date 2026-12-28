@@ -3,6 +3,8 @@ plugins { kotlin("multiplatform") }
 group = "io.github.hshevin"
 version = "0.1.0"
 
+// The test-only mode never enters an application or composite build.
+val hiddenMac = gradle.parent == null && providers.gradleProperty("verifyHiddenMac").orNull == "true"
 val bindings = file("src/nativeInterop/cinterop")
 val linuxRoot = providers.gradleProperty("linuxSysroot").orNull?.let { file(it).absolutePath }.orEmpty()
 fun gtkFlags(): List<String> {
@@ -24,10 +26,13 @@ kotlin {
             else -> "windows.cpp"
         }
         val flags = when (source) {
-            "macos.m" -> listOf("-xobjective-c", "-fblocks", "-fobjc-arc", "-Wno-unguarded-availability-new")
+            "macos.m" -> listOf("-xobjective-c", "-fblocks", "-fobjc-arc", "-Wno-unguarded-availability-new") +
+                if (hiddenMac) listOf("-DPINLEAF_HIDDEN_TEST=1") else emptyList()
             "linux.c" -> listOf("-xc", "-std=gnu11", "-fPIC", "-Werror=implicit-function-declaration") + gtkFlags()
             else -> listOf("-fno-exceptions", "-fno-rtti", "-std=c++17")
         }
+        if (source == "macos.m" && hiddenMac)
+            target.compilations["test"].defaultSourceSet.kotlin.srcDir("src/hiddenMacTest/kotlin")
         val main = target.compilations["main"]
         main.defaultSourceSet.kotlin.srcDir("src/bridgeMain/kotlin")
         val bridge = main.cinterops.create("region") {
@@ -38,6 +43,7 @@ kotlin {
                 extraOpts("-Xsource-compiler-option", flag)
         }
         tasks.named(bridge.interopProcessingTaskName) {
+            if (source == "macos.m") inputs.property("hiddenMac", hiddenMac)
             inputs.files(bindings.resolve("region.h"), bindings.resolve("events.h"), bindings.resolve(source))
         }
         if (target.name == "linuxX64") target.binaries.all {

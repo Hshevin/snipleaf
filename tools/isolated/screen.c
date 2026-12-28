@@ -2,10 +2,10 @@
 #include <gtk/gtk.h>
 #include <stdlib.h>
 #include <string.h>
-static GdkPixbuf *card;
+static cairo_surface_t *card;
 static gboolean paint(GtkWidget *widget, cairo_t *cr, gpointer user) {
     (void)widget; (void)user;
-    gdk_cairo_set_source_pixbuf(cr, card, 0, 0);
+    cairo_set_source_surface(cr, card, 0, 0);
     cairo_paint(cr);
     return TRUE;
 }
@@ -14,8 +14,8 @@ int main(int argc, char **argv) {
         !getenv("PINLEAF_XVFB") || !g_file_test("/host/debian.tar", G_FILE_TEST_EXISTS)) return 8;
     gtk_init(&argc, &argv);
     if (!strcmp(argv[1], "show")) {
-        card = gdk_pixbuf_new_from_file(argv[2], NULL);
-        if (!card) return 2;
+        card = cairo_image_surface_create_from_png(argv[2]);
+        if (cairo_surface_status(card)) { g_printerr("Bad test card %s\n", argv[2]); return 2; }
         GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
         gtk_window_set_title(GTK_WINDOW(window), "Pinleaf chart");
         gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
