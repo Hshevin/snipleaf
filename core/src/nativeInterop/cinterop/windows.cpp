@@ -16,7 +16,7 @@ struct RegionState {
     int token;
     HWND window, edit, previous;
     HFONT font;
-    bool composing, hidden, track, retry, notifications;
+    bool composing, hidden, track, retry, notifications, synthetic, dragging;
     double dpi;
     HCURSOR cursor;
     ID2D1Factory *factory;
@@ -195,7 +195,7 @@ static LRESULT CALLBACK regionProc(HWND hwnd, UINT msg, WPARAM key, LPARAM data)
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case WM_ACTIVATEAPP:
-            if (!key && !state.hidden && IsWindowVisible(hwnd)) emitRegion(token, RG_CANCEL);
+            if (!key && !state.synthetic && !state.hidden && IsWindowVisible(hwnd)) emitRegion(token, RG_CANCEL);
             break;
         case WM_DESTROY:
             state.window = nullptr;
@@ -204,14 +204,16 @@ static LRESULT CALLBACK regionProc(HWND hwnd, UINT msg, WPARAM key, LPARAM data)
         case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
             if (state.edit) { endText(true); return 0; }
             SetFocus(hwnd);
-            SetCapture(hwnd);
+            state.dragging = true;
+            if (!state.synthetic) SetCapture(hwnd);
             emitRegion(token, RG_DOWN, modifiers() | (msg == WM_LBUTTONDBLCLK ? RG_DOUBLE : 0),
                 GET_X_LPARAM(data) / s, GET_Y_LPARAM(data) / s);
             return 0;
         case WM_LBUTTONUP:
-            if (GetCapture() == hwnd) {
+            if (state.dragging) {
+                state.dragging = false;
                 emitRegion(token, RG_UP, modifiers(), GET_X_LPARAM(data) / s, GET_Y_LPARAM(data) / s);
-                if (GetCapture() == hwnd) ReleaseCapture();
+                if (state.token == token && !state.synthetic && GetCapture() == hwnd) ReleaseCapture();
             }
             return 0;
         case WM_RBUTTONUP:
@@ -219,22 +221,25 @@ static LRESULT CALLBACK regionProc(HWND hwnd, UINT msg, WPARAM key, LPARAM data)
             else regionKey(token, RG_KEY, "escape");
             return 0;
         case WM_CAPTURECHANGED:
-            emitRegion(token, RG_CANCEL_DRAG);
+            if (state.dragging && !state.synthetic) {
+                state.dragging = false;
+                emitRegion(token, RG_CANCEL_DRAG);
+            }
             return 0;
         case WM_SETCURSOR:
             if (LOWORD(data) == HTCLIENT && (HWND)key == hwnd) {
-                SetCursor(state.cursor);
+                if (!state.synthetic) SetCursor(state.cursor);
                 return TRUE;
             }
             break;
         case WM_MOUSEMOVE: {
             if (state.edit) return 0;
-            if (!state.track) {
+            if (!state.synthetic && !state.track) {
                 TRACKMOUSEEVENT e = {sizeof e, TME_LEAVE, hwnd, 0};
                 state.track = TrackMouseEvent(&e) != 0;
             }
             int c = emitRegion(token, RG_MOVE, modifiers(), GET_X_LPARAM(data) / s, GET_Y_LPARAM(data) / s);
-            if (state.token == token) SetCursor(state.cursor = cursorFor(c));
+            if (state.token == token && !state.synthetic) SetCursor(state.cursor = cursorFor(c));
             return 0;
         }
         case WM_MOUSELEAVE:
@@ -259,8 +264,9 @@ void pinleaf_region_visible(int token, int visible) {
     if (state.token != token || !state.window) return;
     state.hidden = !visible;
     if (visible) {
-        ShowWindow(state.window, SW_SHOW);
-        SetForegroundWindow(state.window);
+        ShowWindow(state.window, state.synthetic ? SW_SHOWNOACTIVATE : SW_SHOW);
+        if (state.synthetic) SetActiveWindow(state.window);
+        else SetForegroundWindow(state.window);
         SetFocus(state.window);
     } else ShowWindow(state.window, SW_HIDE);
 }
@@ -268,24 +274,25 @@ void pinleaf_region_end(int token) {
     if (state.token != token) return;
     RegionState old = state;
     state = {};
-    bool restore = old.window && (old.hidden || old.window == GetForegroundWindow());
+    bool restore = old.window && (old.hidden ||
+        old.window == (old.synthetic ? GetActiveWindow() : GetForegroundWindow()));
     if (old.notifications && old.window) WTSUnRegisterSessionNotification(old.window);
     if (old.window) {
-        if (GetCapture() == old.window) ReleaseCapture();
+        if (!old.synthetic && GetCapture() == old.window) ReleaseCapture();
         DestroyWindow(old.window);
     }
     if (old.font) DeleteObject(old.font);
     if (old.target) old.target->Release();
     if (old.factory) old.factory->Release();
-    if (restore && old.previous && IsWindowVisible(old.previous) && !IsIconic(old.previous))
-        SetForegroundWindow(old.previous);
+    if (restore && old.previous && IsWindowVisible(old.previous) && !IsIconic(old.previous)) {
+        if (!old.synthetic) SetForegroundWindow(old.previous);
+        else if (GetWindowThreadProcessId(old.previous, nullptr) == GetCurrentThreadId()) SetActiveWindow(old.previous);
+    }
 }
 
-static bool freeze(int token, RECT bounds, bool synthetic) {
+static bool freezeDesktop(int token, RECT bounds) {
     const int w = bounds.right - bounds.left, h = bounds.bottom - bounds.top;
     double s = state.dpi;
-    if (synthetic)
-        return emitRegion(token, RG_READY, 0, bounds.left, bounds.top, w / s, h / s, 0, 0, s);
     if (w <= 0 || h <= 0 || w > 32767 || h > 32767 || w > 32000000 / h) {
         regionKey(token, RG_FAIL, "屏幕超过 3200 万像素。请使用较小的显示器。");
         return false;
@@ -323,17 +330,28 @@ void pinleaf_region_begin(int token, int synthetic, RegionCallback callback) {
     regionCallback = callback;
     state = {};
     state.token = token;
-    state.previous = GetForegroundWindow();
-    state.cursor = cursorFor(RG_CROSS);
-    if (!unlocked()) {
-        regionKey(token, RG_UNAVAILABLE, "请在已解锁的交互桌面中截屏。");
-        return;
+    state.synthetic = synthetic != 0;
+    HMONITOR display = nullptr;
+    if (state.synthetic) {
+        // Frozen input belongs to the caller. An inactive desktop needs no connection to
+        // the input desktop, real pointer, foreground process or system capture path.
+        state.previous = GetActiveWindow();
+        display = MonitorFromWindow(state.previous, MONITOR_DEFAULTTOPRIMARY);
+        if (!display) display = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    } else {
+        if (!unlocked()) {
+            regionKey(token, RG_UNAVAILABLE, "请在已解锁的交互桌面中截屏。");
+            return;
+        }
+        state.previous = GetForegroundWindow();
+        state.cursor = cursorFor(RG_CROSS);
+        POINT pointer = {};
+        GetCursorPos(&pointer);
+        display = MonitorFromPoint(pointer, MONITOR_DEFAULTTOPRIMARY);
     }
-    POINT pointer = {};
-    GetCursorPos(&pointer);
     MONITORINFO monitor = {};
     monitor.cbSize = sizeof monitor;
-    if (!GetMonitorInfoW(MonitorFromPoint(pointer, MONITOR_DEFAULTTOPRIMARY), &monitor)) {
+    if (!GetMonitorInfoW(display, &monitor)) {
         regionKey(token, RG_UNAVAILABLE, "未找到显示器。");
         return;
     }
@@ -354,10 +372,19 @@ void pinleaf_region_begin(int token, int synthetic, RegionCallback callback) {
     if (!hwnd) { regionKey(token, RG_FAIL, "无法创建截图窗口。"); return; }
     state.window = hwnd;
     state.dpi = windowScale(hwnd);
-    state.notifications = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) != FALSE;
-    if (!freeze(token, b, synthetic != 0) || state.token != token) return;
-    SetWindowPos(hwnd, HWND_TOPMOST, b.left, b.top, b.right - b.left, b.bottom - b.top, SWP_SHOWWINDOW);
-    SetForegroundWindow(hwnd);
+    if (state.synthetic) {
+        const double s = state.dpi;
+        if (!emitRegion(token, RG_READY, 0, b.left, b.top, (b.right - b.left) / s,
+                        (b.bottom - b.top) / s, 0, 0, s) || state.token != token) return;
+        SetWindowPos(hwnd, HWND_TOPMOST, b.left, b.top, b.right - b.left, b.bottom - b.top,
+                     SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        SetActiveWindow(hwnd); // Local to this UI thread. Do not promote a background process.
+    } else {
+        state.notifications = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) != FALSE;
+        if (!freezeDesktop(token, b) || state.token != token) return;
+        SetWindowPos(hwnd, HWND_TOPMOST, b.left, b.top, b.right - b.left, b.bottom - b.top, SWP_SHOWWINDOW);
+        SetForegroundWindow(hwnd);
+    }
     SetFocus(hwnd);
     UpdateWindow(hwnd);
 }
