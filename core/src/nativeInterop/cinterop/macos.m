@@ -25,6 +25,9 @@ static int modifiers(NSEvent *event) {
 
 static NSString *keyName(NSEvent *e) {
     switch (e.keyCode) {
+        case kVK_Delete: return @"backspace";
+        case kVK_ANSI_Comma: return @",";
+        case kVK_ANSI_Period: return @".";
         case kVK_Escape: return @"escape";
         case kVK_Return: case kVK_ANSI_KeypadEnter: return @"enter";
         case kVK_Tab: return @"tab";
@@ -54,7 +57,7 @@ static NSString *keyName(NSEvent *e) {
 @property int token;
 @property NSTrackingArea *tracking;
 @property NSTextField *input;
-- (void)editAt:(NSPoint)point size:(CGFloat)size;
+- (void)editAt:(NSPoint)point size:(CGFloat)size initial:(NSString *)initial;
 - (void)endInput:(BOOL)accept;
 @end
 
@@ -119,8 +122,23 @@ static NSString *keyName(NSEvent *e) {
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
-    if (_input) [self endInput:NO];
-    else emitRegion(_token, RG_KEY, .text = "escape");
+    if (_input) [self endInput:YES];
+    else emitRegion(_token, RG_KEY, .text = "secondary");
+}
+
+- (void)otherMouseDown:(NSEvent *)event {
+    if (_input || event.buttonNumber != 2) return;
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    emitRegion(_token, RG_MIDDLE, modifiers(event), p.x, p.y);
+}
+
+- (void)flagsChanged:(NSEvent *)event {
+    if (_input) return;
+    int flags = modifiers(event);
+    if (event.keyCode == kVK_Option || event.keyCode == kVK_RightOption)
+        emitRegion(_token, RG_KEY, flags, .text = flags & RG_ALT ? "alt" : "alt-up");
+    if ((event.keyCode == kVK_Shift || event.keyCode == kVK_RightShift) && (flags & RG_SHIFT))
+        emitRegion(_token, RG_KEY, flags, .text = "shift");
 }
 
 - (void)keyDown:(NSEvent *)event {
@@ -135,7 +153,7 @@ static NSString *keyName(NSEvent *e) {
             NSDictionary *edit = @{@"c": @"copy:", @"v": @"paste:", @"x": @"cut:", @"a": @"selectAll:",
                 @"z": (event.modifierFlags & NSEventModifierFlagShift) ? @"redo:" : @"undo:"};
             if (edit[key]) return [NSApp sendAction:NSSelectorFromString(edit[key]) to:nil from:self];
-        } else if ([@[@"a", @"c", @"s", @"z", @"y", @"left", @"right", @"up", @"down"] containsObject:key]) {
+        } else if ([@[@"a", @"c", @"s", @"t", @"z", @"y", @"left", @"right", @"up", @"down"] containsObject:key]) {
             [self keyDown:event];
             return YES;
         }
@@ -143,7 +161,7 @@ static NSString *keyName(NSEvent *e) {
     return [super performKeyEquivalent:event];
 }
 
-- (void)editAt:(NSPoint)point size:(CGFloat)size {
+- (void)editAt:(NSPoint)point size:(CGFloat)size initial:(NSString *)initial {
     NSSize view = self.bounds.size;
     CGFloat w = MIN(360, view.width - 16);
     CGFloat h = MAX(36, size * 1.6 + 8);
@@ -151,6 +169,7 @@ static NSString *keyName(NSEvent *e) {
                             MAX(6, MIN(point.y - 4, view.height - h - 6)), w, h);
     _input = [[NSTextField alloc] initWithFrame:rect];
     _input.font = [NSFont systemFontOfSize:MAX(13, size) weight:NSFontWeightSemibold];
+    _input.stringValue = initial ?: @"";
     _input.placeholderString = @"输入文字，回车确认";
     _input.delegate = self;
     _input.usesSingleLineMode = YES;
@@ -159,6 +178,7 @@ static NSString *keyName(NSEvent *e) {
     [_input setAccessibilityLabel:@"标注文字"];
     [self addSubview:_input];
     [self.window makeFirstResponder:_input];
+    if (initial.length) [_input selectText:nil];
 }
 
 - (void)endInput:(BOOL)accept {
@@ -256,7 +276,7 @@ static CGImageRef testImage(void) CF_RETURNS_RETAINED {
     emitRegion(_token, RG_CANCEL);
 }
 - (void)deactivated:(NSNotification *)notification {
-    if (_panel && !_hidden) [self interrupted:notification];
+    if (_panel && !_hidden) emitRegion(_token, RG_BLUR);
 }
 
 - (void)show:(NSRect)frame {
@@ -423,8 +443,9 @@ void pinleaf_region_invalidate(int token) {
     if (active.token == token) active.panel.contentView.needsDisplay = YES;
 }
 
-void pinleaf_region_input(int token, double x, double y, double fontSize) {
-    if (active.token == token) [(PinleafRegionView *)active.panel.contentView editAt:NSMakePoint(x, y) size:fontSize];
+void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial) {
+    if (active.token == token) [(PinleafRegionView *)active.panel.contentView editAt:NSMakePoint(x, y) size:fontSize
+        initial:initial ? [NSString stringWithUTF8String:initial] : nil];
 }
 
 void pinleaf_region_visible(int token, int visible) {

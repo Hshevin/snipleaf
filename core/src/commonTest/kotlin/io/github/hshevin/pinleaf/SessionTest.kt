@@ -33,7 +33,7 @@ private class StubOverlay : OverlayHost {
     override fun end() { events += "end" }
     var redraws = 0
     override fun invalidate() { redraws++ }
-    override fun input(at: Pt, size: Double) { events += "input" }
+    override fun input(at: Pt, size: Double, initial: String) { events += "input" }
     override fun visible(value: Boolean) { events += if (value) "show" else "hide" }
 }
 
@@ -181,5 +181,110 @@ class SessionTest {
         assertEquals(2, copies)
         assertEquals(listOf("begin", "end", "callback"), host.events)
         assertIs<CaptureResult.Confirmed>(host.results.single()).image.use { assertFalse(it.isClosed) }
+    }
+    @Test fun historyOnlyShowsAcceptedCropsAndKeepsTheLiveEditor() {
+        val tools = DesktopTools({ false }, { true })
+        val host = StubOverlay()
+        val sample = pattern(70, 90)
+        val bytes = sample.copyRgba()
+        tools.replay.remember(sample)
+        assertEquals(0, tools.replay.size)
+        tools.replay.limit = 2
+        for (w in 20..21) pattern(w, 50).use(tools.replay::remember)
+        tools.replay.remember(sample)
+        sample.close()
+        assertEquals(2, tools.replay.size)
+        host.script = { run ->
+            select(run)
+            run.event { it.key("r"); it.drag(Pt(78.0, 90.0), Pt(180.0, 138.0)); it.key(",") }
+            run.event {
+                assertContentEquals(bytes, it.result().use { r -> r.copyRgba() })
+                it.key("right", Mods(alt = true))
+                it.key(",")
+            }
+            run.event { assertEquals(21, it.extent.width); it.key(".") }
+            run.event { assertEquals(69, it.crop!!.width); it.key(".") }
+            run.event {
+                assertIs<Mark.Box>(it.marks.single())
+                assertEquals(Crop(40, 70, 1180, 626), it.crop)
+                it.key("s")
+            }
+            run.cancel()
+        }
+        host.start(tools = tools)
+        host.pump()
+        assertSame(CaptureResult.Cancelled, host.results.single())
+        assertEquals(2, tools.replay.size)
+        tools.replay.limit = 0
+        assertEquals(0, tools.replay.size)
+    }
+
+    @Test fun explicitColorCopyAndRejectionOfAllDesktopActionsInEmbeddedMode() {
+        val host = StubOverlay()
+        var copied: String? = null
+        val tools = DesktopTools({ error("save") }, { error("image copy") })
+        tools.copyColor = { copied = it; true }
+        host.script = { run ->
+            run.motion(Pt(123.0, 222.0), Mods())
+            run.event { it.key("c") }
+            run.event { assertTrue(it.copied); Effect.None }
+            assertEquals(host.source!!.pixel(246, 444).notation(false), copied)
+            run.cancel()
+        }
+        host.start(tools = tools)
+        host.pump()
+        val embedded = StubOverlay()
+        embedded.script = { run ->
+            select(run)
+            run.event { e ->
+                e.move(Pt(100.0, 90.0))
+                e.key("alt")
+                for (key in listOf("c", "s", "p", ".", ",")) assertSame(Effect.None, e.key(key))
+                assertSame(Effect.None, e.key("s", Mods(shift = true, primary = true)))
+                assertSame(Effect.None, e.key("t", Mods(primary = true)))
+                assertSame(Effect.None, e.middle(e.selection!!.center))
+                e.key("enter")
+            }
+        }
+        embedded.start()
+        embedded.pump()
+        assertIs<CaptureResult.Confirmed>(embedded.results.single()).image.close()
+    }
+
+    @Test fun blurOptionCannotDisableForcedCancelAndQuickSaveCanRetry() {
+        val tools = DesktopTools({ error("chooser") }, { error("copy") })
+        var attempts = 0
+        tools.quickSave = { ++attempts == 2 }
+        tools.cancelOnBlur = false
+        val host = StubOverlay()
+        host.script = { run ->
+            select(run)
+            run.event { it.down(Pt(311.0, 179.0)) }
+            run.motion(Pt(375.0, 339.0), Mods())
+            run.blur()
+            assertTrue(run.active)
+            run.event {
+                assertEquals(Crop(40, 70, 1180, 626), it.crop)
+                it.key("s", Mods(shift = true))
+            }
+            assertTrue(run.active)
+            run.event { it.key("s", Mods(primary = true, shift = true)) }
+        }
+        host.start(tools = tools)
+        host.pump()
+        assertEquals(2, attempts)
+        assertIs<CaptureResult.Confirmed>(host.results.single()).image.close()
+        for (cancel in listOf(true, false)) {
+            tools.cancelOnBlur = cancel
+            val other = StubOverlay()
+            other.script = { run ->
+                run.blur()
+                assertEquals(!cancel, run.active)
+                run.cancel()
+            }
+            other.start(tools = tools)
+            other.pump()
+            assertSame(CaptureResult.Cancelled, other.results.single())
+        }
     }
 }

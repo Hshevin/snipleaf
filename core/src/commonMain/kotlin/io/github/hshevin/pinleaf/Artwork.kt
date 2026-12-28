@@ -51,6 +51,9 @@ private val glyphs = Action.entries.associateWith { item ->
             Action.ARROW -> {
                 m(3.5, 16.5); l(16.5, 3.5); m(7.4, 3.5); l(16.5, 3.5); l(16.5, 12.6)
             }
+            Action.LINE -> {
+                m(2.0, 15.5); l(7.5, 6.0); l(13.5, 13.0); l(18.0, 4.5)
+            }
             Action.BRUSH -> {
                 m(8.0, 11.0); l(14.9, 2.9)
                 cubicTo(Pt(16.9, .7), Pt(19.3, 3.1), Pt(17.1, 5.1))

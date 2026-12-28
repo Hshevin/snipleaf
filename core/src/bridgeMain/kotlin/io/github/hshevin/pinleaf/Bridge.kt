@@ -51,17 +51,22 @@ private class NativeOverlay : OverlayHost {
                 RG_MOVE -> return run.motion(point, mods).ordinal
                 RG_PAINT -> drawNative(checkNotNull(data)) { run.paint(it, width, height) }
                 RG_CANCEL -> run.cancel()
+                RG_BLUR -> run.blur()
                 RG_DENIED -> run.fail(CaptureResult.PermissionDenied(text?.toKString() ?: "系统未允许截屏。"))
                 RG_UNAVAILABLE -> run.fail(CaptureResult.Unavailable(text?.toKString() ?: "当前会话无法截屏。"))
                 RG_FAIL -> run.fail(CaptureResult.Failed(text?.toKString() ?: "无法截屏，请重试。"))
                 else -> return run.event { editor ->
                     when (kind.toUInt()) {
+                        RG_MIDDLE -> editor.middle(point)
                         RG_DOWN -> editor.down(point, has(RG_DOUBLE), has(RG_SECONDARY), mods)
                         RG_LEAVE -> { editor.leave(); Effect.None }
                         RG_CANCEL_DRAG -> { editor.interrupt(); Effect.None }
                         RG_UP -> editor.up(point, mods)
                         RG_KEY -> editor.key(text?.toKString().orEmpty(), mods)
-                        RG_TEXT -> { editor.commitText(text?.toKString()); Effect.None }
+                        RG_TEXT -> {
+                            editor.commitText(text?.toKString())
+                            if (text == null && editor.confirmLabel == null) Effect.Cancel else Effect.None
+                        }
                         else -> Effect.None
                     }
                 }.ordinal
@@ -80,6 +85,7 @@ private class NativeOverlay : OverlayHost {
         pinleaf_region_end(token)
     }
     override fun invalidate() = pinleaf_region_invalidate(token)
-    override fun input(at: Pt, size: Double) = pinleaf_region_input(token, at.x, at.y, size)
+    override fun input(at: Pt, size: Double, initial: String) =
+        pinleaf_region_input(token, at.x, at.y, size, initial)
     override fun visible(value: Boolean) = pinleaf_region_visible(token, if (value) 1 else 0)
 }

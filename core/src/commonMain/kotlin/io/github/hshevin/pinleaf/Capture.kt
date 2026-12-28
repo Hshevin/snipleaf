@@ -33,6 +33,10 @@ class DesktopTools(
     val copy: (RasterImage) -> Boolean,
 ) {
     var style = Style()
+    var cancelOnBlur = true
+    var quickSave: ((RasterImage) -> Boolean)? = null
+    var copyColor: ((String) -> Boolean)? = null
+    val replay = Replay()
     /** Only set for a pin. In native desktop units, y increasing downwards. */
     var placement: Rect? = null
         internal set
@@ -52,7 +56,7 @@ internal interface OverlayHost {
     fun begin(run: CaptureRun, synthetic: Boolean)
     fun end()
     fun invalidate()
-    fun input(at: Pt, size: Double)
+    fun input(at: Pt, size: Double, initial: String)
     fun visible(value: Boolean)
 }
 internal expect fun nativeOverlay(): OverlayHost
@@ -66,6 +70,9 @@ internal class CaptureRun(
     private val post: (() -> Unit) -> Unit,
 ) : CaptureSession {
     private var editor: Editor? = null
+    private var live: Editor? = null
+    private val recalled = mutableMapOf<Int, Editor>()
+    private var page = 0
     private var origin = Pt.ZERO
     private var scale = 1.0
     private var terminal: CaptureResult? = null
@@ -96,6 +103,7 @@ internal class CaptureRun(
         this.scale = scale
         try { editor = Editor(image, width, height, tools?.style ?: Style(), label) }
         catch (error: Throwable) { image.close(); throw error }
+        live = editor
         tools?.placement = null
         return true
     }
@@ -107,10 +115,34 @@ internal class CaptureRun(
     fun motion(to: Pt, mods: Mods): Cursor {
         val e = editor ?: return Cursor.ARROW
         if (submitting || !active) return Cursor.ARROW
-        val redraw = e.motionAffectsPaint(to)
+        val redraw = mods.alt || e.motionAffectsPaint(to)
         e.move(to, mods)
         if (redraw) host.invalidate()
         return e.cursor()
+    }
+
+    fun blur() {
+        if (submitting || !active) return
+        if (tools?.cancelOnBlur != false) cancel()
+        else { editor?.interrupt(); host.invalidate() }
+    }
+
+    private fun recall(e: Editor, step: Int) {
+        val replay = tools?.replay ?: return
+        val index = (page + step).coerceIn(0, replay.size)
+        if (page == index) return
+        val w = e.view.bounds.w
+        val h = e.view.bounds.h
+        val next = if (index == 0) checkNotNull(live) else recalled.getOrPut(index) {
+            Editor(replay.snapshot(index - 1), w, h, e.style).apply {
+                key("a", Mods(primary = true))
+                this.replay = "回放  $index / ${replay.size}    , 上一张   . 返回"
+            }
+        }
+        e.interrupt()
+        next.resize(w, h)
+        editor = next
+        page = index
     }
 
     fun event(action: (Editor) -> Effect): Cursor {
@@ -119,11 +151,13 @@ internal class CaptureRun(
         when (val effect = action(e)) {
             Effect.None -> Unit
             Effect.Cancel -> cancel()
-            is Effect.Input -> host.input(effect.at, effect.size)
+            is Effect.Input -> host.input(effect.at, effect.size, effect.initial)
+            is Effect.Color -> e.copied = tools?.copyColor?.invoke(effect.value) == true
+            is Effect.Recall -> recall(e, effect.step)
             else -> submit(e, effect)
         }
         if (active) host.invalidate()
-        return if (active) e.cursor() else Cursor.ARROW
+        return if (active) editor?.cursor() ?: Cursor.ARROW else Cursor.ARROW
     }
 
     private fun submit(e: Editor, effect: Effect) {
@@ -141,6 +175,7 @@ internal class CaptureRun(
                 }
                 // On Wayland the selecting window still needs focus when it claims the clipboard.
                 effect == Effect.Copy -> tools.copy(result)
+                effect == Effect.QuickSave -> tools.quickSave?.invoke(result) == true
                 else -> {
                     host.visible(false)
                     val ok = tools.save(result)
@@ -175,7 +210,11 @@ internal class CaptureRun(
     private fun finish(result: CaptureResult) {
         terminal = result // Reject re-entrant native close and any late producer callback.
         if (opened) host.end()
-        editor?.let { tools?.style = it.style; it.close() }
+        editor?.let { tools?.style = it.style }
+        live?.close()
+        live = null
+        recalled.values.forEach { it.close() }
+        recalled.clear()
         editor = null
         frozen?.close()
         frozen = null

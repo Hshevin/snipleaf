@@ -60,7 +60,7 @@ fun Editor.paint(canvas: Canvas) = with(canvas) {
         clip(box)
         transformed(Affine.translation(image.x, image.y) * Affine.scale(view.ratio)) {
             val clip = checkNotNull(crop).rect
-            for (mark in marks) mark.draw(this, mosaic, clip)
+            for (i in marks.indices) preview(i)?.draw(this, mosaic, clip)
             draft?.draw(this, mosaic, clip)
         }
         restore()
@@ -73,6 +73,11 @@ fun Editor.paint(canvas: Canvas) = with(canvas) {
             fill(roundRect(dot.outset(1.0), 2.5), darkMint)
             fill(roundRect(dot, 1.7), white)
         }
+        editFrame?.draw(this, view)
+        for (point in chain) {
+            circle(view.point(point), 3.5, darkMint)
+            circle(view.point(point), 2.1, mint)
+        }
         val bar = toolbar
         val info = badge
         val label = info?.at(pointer)
@@ -82,32 +87,70 @@ fun Editor.paint(canvas: Canvas) = with(canvas) {
         }
         if (bar != null) paintBar(bar, this@paint)
     }
-    if (magnifying) pointer?.let { magnifier(this@paint, it) }
+    replay?.let {
+        val r = Rect(bounds.centerX - 104, 12.0, 208.0, 28.0).inside(bounds)
+        if (pointer?.let { p -> r.distanceTo(p) > 10 } != false && toolbar?.frame?.intersects(r) != true) {
+            panel(r, 12.0)
+            text(it, r, 12.0, white, true, true)
+        }
+    }
+    if (magnifying) pointer?.let { p ->
+        if (view.image.contains(p) && toolbar?.covers(p) != true) {
+            pixelLens(source, view.pixel(p), p, bounds, rgb, copied)
+            if (precision) {
+                val cross = VectorPath {
+                    moveTo(p - Pt(11.0, 0.0)); lineTo(p + Pt(11.0, 0.0))
+                    moveTo(p - Pt(0.0, 11.0)); lineTo(p + Pt(0.0, 11.0))
+                }
+                stroke(cross, darkMint, 3.0)
+                stroke(cross, mint, 1.3)
+            }
+        }
+    }
 }
 
-private fun Canvas.magnifier(editor: Editor, p: Pt) {
-    val view = editor.view
-    if (!view.image.contains(p) || view.bounds.w < 230 || view.bounds.h < 170) return
-    val point = view.pixel(p)
-    val source = editor.source
-    val x = min(source.width - 1, point.x.toInt())
-    val y = min(source.height - 1, point.y.toInt())
+fun Rgba.notation(rgb: Boolean) = if (rgb) "rgb($r, $g, $b)" else Rgba.toHex(this).uppercase()
+
+/** The magnifier always reads original pixels. The optional axes map display steps to source steps. */
+fun Canvas.pixelLens(source: RasterImage, point: Pt, p: Pt, bounds: Rect, rgb: Boolean, copied: Boolean,
+    axes: Affine = Affine(),
+) {
+    val x = point.x.toInt().coerceIn(0, source.width - 1)
+    val y = point.y.toInt().coerceIn(0, source.height - 1)
     val color = source.pixel(x, y)
-    val w = 120.0
+    val w = if (rgb) 178.0 else 120.0
     val h = 108.0
-    val panel = Rect(if (p.x + w + 28 < view.bounds.w) p.x + 21 else p.x - 21 - w,
-        if (p.y + h + 32 < view.bounds.h) p.y + 22 else p.y - h - 22, w, h).inside(view.bounds.outset(-5.0))
-    panel(panel, 10.0)
-    val grid = Rect(panel.x + 5, panel.y + 5, 110.0, 70.0)
-    fill(grid, Rgba(52, 62, 71))
-    image(source, grid, Rect(x - 5.0, y - 3.0, 11.0, 7.0), sampling = ImageSampling.NEAREST)
-    for (i in 1..10) fill(Rect(grid.x + i * 10, grid.y, .65, grid.h), Rgba(0, 0, 0, 55))
-    for (i in 1..6) fill(Rect(grid.x, grid.y + i * 10, grid.w, .65), Rgba(0, 0, 0, 55))
-    val pixel = Rect(grid.centerX - 5, grid.centerY - 5, 10.0, 10.0)
-    stroke(roundRect(pixel, 0.0), darkMint, 3.5)
-    stroke(roundRect(pixel, 0.0), mint, 1.8)
-    val swatch = Rect(panel.x + 15, panel.bottom - 23, 13.0, 13.0)
-    fill(roundRect(swatch, 3.0), color)
-    stroke(roundRect(swatch, 3.0), muted, .8)
-    fixed(Rgba.toHex(color).uppercase(), Rect(panel.x + 35, panel.bottom - 30, 75.0, 27.0), 12.5, white, true)
+    val scale = minOf(1.0, (bounds.w - 6) / w, (bounds.h - 6) / h)
+    if (scale <= 0) return
+    val panel = Rect(if (p.x + w * scale + 28 < bounds.right) p.x + 21 else p.x - 21 - w * scale,
+        if (p.y + h * scale + 32 < bounds.bottom) p.y + 22 else p.y - h * scale - 22,
+        w * scale, h * scale).inside(bounds.outset(-3.0))
+    transformed(Affine.translation(panel.x, panel.y) * Affine.scale(scale)) {
+        val frame = Rect(0.0, 0.0, w, h)
+        panel(frame, 10.0)
+        val grid = Rect(frame.centerX - 55, 5.0, 110.0, 70.0)
+        fill(grid, Rgba(52, 62, 71))
+        if (axes == Affine()) {
+            image(source, grid, Rect(x - 5.0, y - 3.0, 11.0, 7.0), sampling = ImageSampling.NEAREST)
+        } else {
+            for (j in -3..3) for (i in -5..5) {
+                val offset = axes.map(Pt(i.toDouble(), j.toDouble()))
+                val px = x + offset.x.roundToInt()
+                val py = y + offset.y.roundToInt()
+                if (px in 0 until source.width && py in 0 until source.height)
+                    fill(Rect(grid.centerX + i * 10 - 5, grid.centerY + j * 10 - 5, 10.0, 10.0), source.pixel(px, py))
+            }
+        }
+        for (i in 1..10) fill(Rect(grid.x + i * 10, grid.y, .65, grid.h), Rgba(0, 0, 0, 55))
+        for (i in 1..6) fill(Rect(grid.x, grid.y + i * 10, grid.w, .65), Rgba(0, 0, 0, 55))
+        val pixel = Rect(grid.centerX - 5, grid.centerY - 5, 10.0, 10.0)
+        stroke(roundRect(pixel, 0.0), darkMint, 3.5)
+        stroke(roundRect(pixel, 0.0), mint, 1.8)
+        val swatch = Rect(11.0, frame.bottom - 23, 13.0, 13.0)
+        fill(roundRect(swatch, 3.0), color)
+        stroke(roundRect(swatch, 3.0), muted, .8)
+        val label = Rect(26.0, frame.bottom - 30, w - 31, 27.0)
+        if (copied) text("已复制", label, 12.0, mint, true, true)
+        else fixed(color.notation(rgb), label, if (rgb) 11.7 else 12.5, white, true)
+    }
 }

@@ -92,10 +92,31 @@ class RenderTest {
             key("6")
             down(Pt(342.0, 355.0))
             commitText("日落时分")
-            key("1")
             key("a")
+            key("1")
             leave()
             result().use { assertTrue(it.writePng("$dir/result-$s.png")) }
+        }
+        frame(900, 560, 1.0, "transform") {
+            drag(Pt(125.0, 90.0), Pt(775.0, 410.0))
+            key("l")
+            key("]")
+            for (p in listOf(Pt(248.0, 327.0), Pt(345.0, 228.0), Pt(465.0, 233.0), Pt(542.0, 201.0))) drag(p, p)
+            key("tab")
+            key("secondary")
+            key("t")
+            key("6")
+            down(Pt(325.0, 160.0))
+            commitText("夕阳 · 17:05")
+            val f = editFrame!!
+            drag(view.point(f.turn!!), f.box.center + Pt(-15.0, -60.0))
+            leave()
+            result().use { assertTrue(it.writePng("$dir/transformed-result.png")) }
+        }
+        frame(650, 400, 1.0, "precision") {
+            move(Pt(215.0, 203.0))
+            key("w")
+            key("shift")
         }
         frame(850, 550, 1.0, "palette") {
             drag(Pt(64.0, 65.0), Pt(739.0, 340.0))

@@ -6,13 +6,13 @@ import kotlin.math.*
 sealed interface Mark {
     fun draw(canvas: Canvas, cache: MosaicCache, clip: Rect = cache.bounds)
 
-    class Box(val rect: Rect, val color: Rgba, val width: Double) : Mark {
+    data class Box(val rect: Rect, val color: Rgba, val width: Double) : Mark {
         override fun draw(canvas: Canvas, cache: MosaicCache, clip: Rect) {
             canvas.stroke(roundRect(rect, 0.0), color, width)
         }
     }
 
-    class Arrow(val from: Pt, val to: Pt, val color: Rgba, val width: Double) : Mark {
+    data class Arrow(val from: Pt, val to: Pt, val color: Rgba, val width: Double) : Mark {
         override fun draw(canvas: Canvas, cache: MosaicCache, clip: Rect) {
             val direction = (to - from).normalized()
             val perpendicular = direction.perp()
@@ -33,7 +33,7 @@ sealed interface Mark {
         }
     }
 
-    class Brush(points: List<Pt>, val color: Rgba, val width: Double) : Mark {
+    data class Brush(val points: List<Pt>, val color: Rgba, val width: Double) : Mark {
         private val first = points.first()
         private val path = if (points.size <= 1) null else VectorPath {
             moveTo(first)
@@ -45,17 +45,34 @@ sealed interface Mark {
         }
     }
 
-    class Label(val at: Pt, val words: String, val color: Rgba, val size: Double, val bounds: Rect) : Mark {
+    data class Polyline(val points: List<Pt>, val color: Rgba, val width: Double, val arrow: Boolean = false) : Mark {
+        init { require(points.size >= 2) }
+        private val path = VectorPath {
+            moveTo(points.first())
+            for (i in 1..(points.lastIndex - if (arrow) 1 else 0)) lineTo(points[i])
+        }
         override fun draw(canvas: Canvas, cache: MosaicCache, clip: Rect) {
-            val w = (canvas.labelWidth(words, size, true) ?: (words.length * size)) + size * .25
-            val box = Rect(at.x, at.y, w, size * 1.55).inside(bounds)
-            val shadow = if (color.luminance() > .35) Rgba(0, 0, 0, 105) else Rgba(255, 255, 255, 164)
-            canvas.text(words, box.translate(0.0, max(1.0, size * .045)), size, shadow, true, false)
-            canvas.text(words, box, size, color, true, false)
+            if (!arrow || points.size > 2) canvas.stroke(path, color, width)
+            if (arrow) Arrow(points[points.lastIndex - 1], points.last(), color, width).draw(canvas, cache, clip)
         }
     }
 
-    class Mosaic(val rect: Rect, val block: Int) : Mark {
+    data class Label(
+        val at: Pt, val words: String, val color: Rgba, val size: Double, val bounds: Rect,
+        val angle: Double = 0.0, val advance: Double = measureAdvance(words, size),
+    ) : Mark {
+        // Use the same physical-pixel frame for hit tests, preview and export, even before first paint.
+        val box = Rect(at.x, at.y, advance * size, size * 1.55).inside(bounds)
+        override fun draw(canvas: Canvas, cache: MosaicCache, clip: Rect) {
+            val shadow = if (color.luminance() > .35) Rgba(0, 0, 0, 105) else Rgba(255, 255, 255, 164)
+            canvas.transformed(rotation(box.center, angle)) {
+                canvas.text(words, box.translate(0.0, max(1.0, size * .045)), size, shadow, true, false)
+                canvas.text(words, box, size, color, true, false)
+            }
+        }
+    }
+
+    data class Mosaic(val rect: Rect, val block: Int) : Mark {
         override fun draw(canvas: Canvas, cache: MosaicCache, clip: Rect) = cache.draw(canvas, rect, block, clip)
     }
 }

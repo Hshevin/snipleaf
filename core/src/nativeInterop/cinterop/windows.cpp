@@ -94,7 +94,7 @@ static void endText(bool accept) {
     state.font = nullptr;
     state.composing = false;
     SetFocus(state.window);
-    regionKey(token, RG_TEXT, utf8);
+    regionKey(token, RG_TEXT, accept ? utf8 : nullptr);
 }
 
 static LRESULT CALLBACK editProc(HWND hwnd, UINT msg, WPARAM key, LPARAM data, UINT_PTR, DWORD_PTR tag) {
@@ -109,7 +109,7 @@ static LRESULT CALLBACK editProc(HWND hwnd, UINT msg, WPARAM key, LPARAM data, U
     return DefSubclassProc(hwnd, msg, key, data);
 }
 
-void pinleaf_region_input(int token, double x, double y, double fontSize) {
+void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial) {
     if (state.token != token || state.edit) return;
     RECT area = {};
     GetClientRect(state.window, &area);
@@ -131,6 +131,11 @@ void pinleaf_region_input(int token, double x, double y, double fontSize) {
     SendMessageW(edit, WM_SETFONT, (WPARAM)state.font, TRUE);
     SendMessageW(edit, EM_SETLIMITTEXT, 200, 0);
     SendMessageW(edit, EM_SETCUEBANNER, TRUE, (LPARAM)L"输入文字，回车确认");
+    if (initial && *initial) {
+        wchar_t line[202] = {};
+        if (MultiByteToWideChar(CP_UTF8, 0, initial, -1, line, 202)) SetWindowTextW(edit, line);
+        SendMessageW(edit, EM_SETSEL, 0, -1);
+    }
     SetFocus(edit);
 }
 
@@ -142,6 +147,11 @@ static int modifiers() {
 
 static const char *keyName(WPARAM key, char text[2]) {
     switch (key) {
+        case VK_MENU: return "alt";
+        case VK_SHIFT: return "shift";
+        case VK_BACK: return "backspace";
+        case VK_OEM_COMMA: return ",";
+        case VK_OEM_PERIOD: return ".";
         case VK_ESCAPE: return "escape";
         case VK_RETURN: return "enter";
         case VK_SPACE: return "space";
@@ -198,7 +208,7 @@ static LRESULT CALLBACK regionProc(HWND hwnd, UINT msg, WPARAM key, LPARAM data)
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case WM_ACTIVATEAPP:
-            if (!key && !state.synthetic && !state.hidden && IsWindowVisible(hwnd)) emitRegion(token, RG_CANCEL);
+            if (!key && !state.synthetic && !state.hidden && IsWindowVisible(hwnd)) emitRegion(token, RG_BLUR);
             break;
         case WM_DESTROY:
             state.window = nullptr;
@@ -219,9 +229,12 @@ static LRESULT CALLBACK regionProc(HWND hwnd, UINT msg, WPARAM key, LPARAM data)
                 if (state.token == token && !state.synthetic && GetCapture() == hwnd) ReleaseCapture();
             }
             return 0;
+        case WM_MBUTTONDOWN:
+            if (!state.edit) emitRegion(token, RG_MIDDLE, modifiers(), GET_X_LPARAM(data) / s, GET_Y_LPARAM(data) / s);
+            return 0;
         case WM_RBUTTONUP:
-            if (state.edit) endText(false);
-            else regionKey(token, RG_KEY, "escape");
+            if (state.edit) endText(true);
+            else regionKey(token, RG_KEY, "secondary");
             return 0;
         case WM_CAPTURECHANGED:
             if (state.dragging && !state.synthetic) {
@@ -249,7 +262,11 @@ static LRESULT CALLBACK regionProc(HWND hwnd, UINT msg, WPARAM key, LPARAM data)
             state.track = false;
             emitRegion(token, RG_LEAVE);
             return 0;
+        case WM_KEYUP: case WM_SYSKEYUP:
+            if (key == VK_MENU) { regionKey(token, RG_KEY, "alt-up"); return 0; }
+            break;
         case WM_KEYDOWN: case WM_SYSKEYDOWN: {
+            if ((key == VK_MENU || key == VK_SHIFT) && (data & (1L << 30))) return 0;
             char buf[2];
             const char *name = keyName(key, buf);
             if (!name) break;

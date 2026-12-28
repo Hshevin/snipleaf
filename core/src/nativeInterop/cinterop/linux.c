@@ -54,11 +54,15 @@ static void finish_input(gboolean accept) {
 static gboolean button(GtkWidget *widget, GdkEventButton *e, gpointer id) {
     if (!live(id)) return FALSE;
     if (region.entry) {
-        if (e->type == GDK_BUTTON_PRESS) finish_input(e->button == 1);
+        if (e->type == GDK_BUTTON_PRESS) finish_input(e->button == 1 || e->button == 3);
+        return TRUE;
+    }
+    if (e->button == 2 && e->type == GDK_BUTTON_PRESS) {
+        emitRegion(region.token, RG_MIDDLE, modifiers(e->state), e->x, e->y);
         return TRUE;
     }
     if (e->button == 3 && e->type == GDK_BUTTON_PRESS) {
-        emitRegion(region.token, RG_KEY, .text = "escape");
+        emitRegion(region.token, RG_KEY, .text = "secondary");
         return TRUE;
     }
     if (e->button != 1) return FALSE;
@@ -115,6 +119,9 @@ static gboolean grab_broken(GtkWidget *widget, GdkEventGrabBroken *e, gpointer i
 
 static const char *key_name(guint key, char text[2]) {
     switch (key) {
+        case GDK_KEY_Alt_L: case GDK_KEY_Alt_R: return "alt";
+        case GDK_KEY_Shift_L: case GDK_KEY_Shift_R: return "shift";
+        case GDK_KEY_BackSpace: return "backspace";
         case GDK_KEY_Escape: return "escape";
         case GDK_KEY_Return: case GDK_KEY_KP_Enter: return "enter";
         case GDK_KEY_Tab: case GDK_KEY_ISO_Left_Tab: return "tab";
@@ -134,6 +141,11 @@ static const char *key_name(guint key, char text[2]) {
 static gboolean key_press(GtkWidget *widget, GdkEventKey *e, gpointer id) {
     (void)widget;
     if (!live(id)) return FALSE;
+    if (e->type == GDK_KEY_RELEASE) {
+        if (!region.entry && (e->keyval == GDK_KEY_Alt_L || e->keyval == GDK_KEY_Alt_R))
+            emitRegion(region.token, RG_KEY, .text = "alt-up");
+        return FALSE;
+    }
     if (region.entry) {
         if (e->keyval != GDK_KEY_Escape || region.preedit) return FALSE;
         finish_input(FALSE);
@@ -160,7 +172,7 @@ static void destroyed(GtkWidget *widget, gpointer id) {
 }
 static gboolean check_focus(gpointer id) {
     if (live(id) && !region.hidden && !region.entry && region.window &&
-        !gtk_window_is_active(GTK_WINDOW(region.window))) emitRegion(region.token, RG_CANCEL);
+        !gtk_window_is_active(GTK_WINDOW(region.window))) emitRegion(region.token, RG_BLUR);
     return G_SOURCE_REMOVE;
 }
 static gboolean focus_out(GtkWidget *widget, GdkEventFocus *event, gpointer id) {
@@ -180,7 +192,7 @@ static void preedit(GtkEntry *entry, const gchar *text, gpointer id) {
     if (live(id) && GTK_WIDGET(entry) == region.entry) region.preedit = text && *text;
 }
 
-void pinleaf_region_input(int token, double x, double y, double fontSize) {
+void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial) {
     if (region.token != token || region.entry) return;
     GtkWidget *input = region.entry = gtk_entry_new();
     int width = gtk_widget_get_allocated_width(region.canvas);
@@ -189,6 +201,7 @@ void pinleaf_region_input(int token, double x, double y, double fontSize) {
     int h = MAX(38, (int)ceil(1.55 * fontSize + 10));
     gtk_entry_set_placeholder_text(GTK_ENTRY(input), "输入文字，回车确认");
     gtk_entry_set_max_length(GTK_ENTRY(input), 200);
+    if (initial) gtk_entry_set_text(GTK_ENTRY(input), initial);
     gtk_entry_set_width_chars(GTK_ENTRY(input), 1);
     gtk_widget_set_size_request(input, w, h);
     gtk_widget_set_margin_start(input, CLAMP((int)x - 4, 6, MAX(6, width - w - 6)));
@@ -200,6 +213,7 @@ void pinleaf_region_input(int token, double x, double y, double fontSize) {
     g_signal_connect(input, "preedit-changed", G_CALLBACK(preedit), GINT_TO_POINTER(token));
     gtk_widget_show(input);
     gtk_widget_grab_focus(input);
+    gtk_editable_select_region(GTK_EDITABLE(input), 0, -1);
 }
 
 static void overlay_window(void) {
@@ -227,6 +241,7 @@ static void overlay_window(void) {
     g_signal_connect(canvas, "button-press-event", G_CALLBACK(button), id);
     g_signal_connect(canvas, "button-release-event", G_CALLBACK(button), id);
     g_signal_connect(canvas, "grab-broken-event", G_CALLBACK(grab_broken), id);
+    g_signal_connect(window, "key-release-event", G_CALLBACK(key_press), id);
     g_signal_connect(window, "key-press-event", G_CALLBACK(key_press), id);
     g_signal_connect(window, "destroy", G_CALLBACK(destroyed), id);
     g_signal_connect(window, "focus-out-event", G_CALLBACK(focus_out), id);

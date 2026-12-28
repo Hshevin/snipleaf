@@ -6,13 +6,13 @@ import io.github.hshevin.marki.Rgba
 import kotlin.math.*
 
 enum class Action(val label: String, val key: String, val shortcut: String = key.uppercase()) {
-    MOVE("移动选区", "v"), BOX("矩形", "r"), ARROW("箭头", "a"), BRUSH("画笔", "b"), TEXT("文字", "t"),
+    MOVE("移动选区", "v"), BOX("矩形", "r"), ARROW("箭头", "a"), LINE("直线与折线", "l"), BRUSH("画笔", "b"), TEXT("文字", "t"),
     MOSAIC("马赛克", "m"), STYLE("颜色与粗细", "i"), UNDO("撤销", "z", "Z"), REDO("重做", "y", "Y"),
     PIN("贴到桌面", "p"), SAVE("另存为 PNG", "s"), CANCEL("取消", "escape", "Esc"), COPY("复制", "enter", "Enter");
 
     val tool get() = this <= MOSAIC
     val group get() = when (this) {
-        MOVE, BOX, ARROW, BRUSH, TEXT, MOSAIC, STYLE -> 0
+        MOVE, BOX, ARROW, LINE, BRUSH, TEXT, MOSAIC, STYLE -> 0
         UNDO, REDO -> 1
         else -> 2
     }

@@ -169,6 +169,11 @@ class EditorTest {
             assertEquals(3, e.style.color)
             e.key("]")
             assertEquals(1, e.style.weight)
+            assertEquals(Effect.Cancel, e.key("escape"))
+        }
+        Editor(pattern(600, 400), 600.0, 400.0, confirmLabel = "确认").use { e ->
+            e.key("a", Mods(primary = true))
+            e.key("i")
             assertEquals(Effect.None, e.key("escape"))
             assertFalse(e.palette)
             assertEquals(Effect.Cancel, e.key("escape"))
