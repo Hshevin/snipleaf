@@ -13,6 +13,10 @@ pid=$!
 window '^Pinleaf$'
 launcher=$target
 shot launcher
+ticks=$(awk '{ print $14 + $15 }' "/proc/$pid/stat")
+sleep 2
+after=$(awk '{ print $14 + $15 }' "/proc/$pid/stat")
+echo "Idle for 2s, process used $((after - ticks)) CPU ticks"
 keys ctrl+alt+a
 window 'Pinleaf .*截图'
 drag 256 102 1008 620
@@ -53,6 +57,8 @@ drag 256 102 1008 620
 keys Return
 sleep .4
 xclip -selection clipboard -t image/png -o >/host/evidence/x11-plain.png
+. /host/edit.sh
+exercise_editor x11
 xdotool windowactivate --sync "$launcher"
 keys alt+F4
 wait "$pid"

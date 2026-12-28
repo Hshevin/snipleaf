@@ -52,6 +52,8 @@ keys Return
 sleep .5
 wine /host/clipboard.exe
 cp /host/evidence/win-last.png /host/evidence/wine-plain.png
+. /host/edit.sh
+exercise_editor wine
 xdotool mousemove 200 100
 wine ./pinleaf.exe
 sleep .5

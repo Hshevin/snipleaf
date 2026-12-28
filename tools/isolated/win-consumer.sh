@@ -4,6 +4,7 @@ exec >/host/evidence/win-consumer.log 2>&1
 . /host/environment.sh
 . /host/wine.sh
 cp /host/consumer.exe .
+echo consumer-only | xclip -selection clipboard
 for dpi in 96 192; do
     echo "Wine $dpi"
     if [ "$dpi" = 192 ]; then wine_dpi "$dpi"; fi
@@ -27,4 +28,16 @@ for dpi in 96 192; do
     keys Escape
     wait "$pid"
 done
+wine ./consumer.exe --synthetic --twice --cancel '--output=Z:\tmp\pinleaf\cancelled.png' > early.log
+test "$(grep -c '^result [12] Cancelled' early.log)" = 2
+wine ./consumer.exe --synthetic '--output=Z:\tmp\pinleaf\cancelled.png' > closed.log &
+pid=$!
+window 'Pinleaf .*截图'
+drag 102 92 654 432
+keys alt+F4
+wait "$pid"
+test "$(grep -c '^result 1 Cancelled' closed.log)" = 1
+test ! -e cancelled.png
+test "$(xclip -selection clipboard -o)" = consumer-only
+echo 'PASS Wine immediate cancellation twice, window close, unchanged clipboard, no cancelled export'
 wineserver -k || :
