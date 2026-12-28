@@ -52,4 +52,11 @@ PINLEAF_CHECKS="$PWD/tmp/checks" core/build/bin/macosArm64/debugTest/test.kexe
 
 [独立示例](../examples/consumer/) 只引用 Core。在隔离图形桌面中以 `--synthetic --twice` 启动，先在窗口的 15%、15% 至 80%、75% 拖选，按 A 拖箭头、T 单击输入，回车两次，然后在第二次会话按 Esc。可加 `--output=/path/to/test.png` 检查结果。仅示例在明确传入该参数且为合成模式时写文件。加 `--cancel` 可验证发起后立即取消。不加参数时点击“测试图”或由用户主动点击“区域截图”。
 
-此初次接入基线已实现 macOS 14+ 原生适配。Linux 和 Windows 此时可以链接，原生入口暂返回 Unavailable。后续平台验收范围见主项目记录。
+## 平台范围
+
+- macOS 14+ 使用 ScreenCaptureKit 确认系统授权。权限属于当前宿主应用，不能由另一个应用的授权代替。宿主无需实现或替换 NSApplicationDelegate。
+- Windows x64 使用显示器物理像素与 Win32 无边框窗口。建议宿主清单声明 PerMonitorV2。该库不更改进程级 DPI 感知模式，不安装消息钩子和全局快捷键。
+- Linux x64 使用 GTK 3 与 GIO。X11 读取当前显示器。Wayland 与 XWayland 经 [Screenshot 门户](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html)交互请求，再按[请求响应](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Request.html)接收图像。门户可能自行生成文件，由桌面管理。取消时会关闭未结束的请求。缺门户时返回 Unavailable，不转向 X11 读取。
+- 可接受的位图上限沿用 MarkI，单边 32,767 像素、总计 32,000,000 像素。多显示器不拼接，避免跨缩放比例重新采样。门户交付的图像以实际尺寸为准。
+
+在隔离的 Debian 12 客机 Xvfb + Openbox 中，同一个独立宿主在 GTK 1×、2× 和 Wine 11 的 96、192 DPI 下，均确认了含箭头与文字的 880 × 528 合成选区，随后第二次会话按 Esc 取消。此检查未取用真实屏幕内容，不能证明目标系统已经授权截屏。
