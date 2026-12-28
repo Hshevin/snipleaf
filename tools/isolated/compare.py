@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Read the controlled test frames and verify pixel contents. Requires Pillow, used for tests only."""
+import re
 from pathlib import Path
+
 from PIL import Image
 
 BASE = Path(__file__).resolve().parents[2]
@@ -99,6 +101,19 @@ def wayland(card):
     print("Weston: annotated pin, Esc, exact PNG from a second client and clipboard pin")
 
 
+def scaled_pin(host, prefix):
+    # The same physical pixels land at slightly different Y positions on the two desktops.
+    log = (EVIDENCE / (host + "-scale.log")).read_text()
+    position = re.search(r"Position: (-?\d+),(-?\d+).*?Geometry: (\d+)x(\d+)", log, re.S)
+    check(position, f"Missing pin geometry on {host}")
+    x, y, w, h = map(int, position.groups())
+    desktop = pixels(prefix + "-2x-paste")
+    shown = desktop.crop((x, y, x + w, y + h))
+    source = pixels(prefix + "-2x-plain")
+    check(shown.size == source.size and shown.tobytes() == source.tobytes(), f"Scaled pin differs on {host}")
+    print(f"{host}: scaled clipboard pin at ({x},{y}) matches all {w * h} original pixels")
+
+
 def offset_display():
     root = pixels("offset-source")
     entire = root.crop((640, 0, 1280, 800))
@@ -123,6 +138,8 @@ def main():
         features(platform, card)
     wayland(card)
     offset_display()
+    scaled_pin("gtk", "x11")
+    scaled_pin("win", "wine")
     for name in ("x11-plain", "wine-plain", "x11-2x-plain", "wine-2x-plain", "portal-plain", "portal-cancel"):
         frame = pixels(name)
         check(frame.size == (752, 518) and frame.tobytes() == reference.tobytes(), f"Crop differs: {name}")
