@@ -24,6 +24,23 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def llvm(name, setting):
+    exe = name + (".exe" if os.name == "nt" else "")
+    bundled = next(KONAN.glob("dependencies/*llvm*/bin/" + exe), None)
+    return os.environ.get(setting) or bundled or shutil.which(exe)
+
+
+def strip_executable(executable, target):
+    # Keep the Gradle binary intact. Local symbol names in an unstripped ELF or PE carry source paths.
+    prefix = "x86_64-w64-mingw32-" if target == "windows" else "x86_64-linux-gnu-"
+    tool = llvm("llvm-strip", "LLVM_STRIP") or shutil.which(prefix + "strip")
+    if not tool and target == current():
+        tool = shutil.which("strip")
+    if not tool:
+        raise SystemExit(f"Set LLVM_STRIP to llvm-strip for {target} packaging")
+    subprocess.run([tool, "--strip-all", executable], check=True)
+
+
 def render_icons(args):
     gradle(args, ":core:linkDebugTest" + suffix(current()))
     ICONS.mkdir(exist_ok=True, parents=True)
@@ -48,8 +65,7 @@ def win_resource():
         shutil.copyfile(PACKAGING / "windows" / name, ICONS / name)
     if f'"{VERSION}' not in (ICONS / "Pinleaf.rc").read_text():
         raise SystemExit("Update the version resource")
-    exe = "llvm-rc.exe" if os.name == "nt" else "llvm-rc"
-    tool = os.environ.get("LLVM_RC") or shutil.which(exe) or next(KONAN.glob("dependencies/*llvm*/bin/" + exe), None)
+    tool = llvm("llvm-rc", "LLVM_RC")
     if tool:
         result = ICONS / "Pinleaf.res"
         subprocess.run([tool, "/no-preprocess", "/FO", result.name, "Pinleaf.rc"], cwd=ICONS, check=True)
@@ -119,6 +135,8 @@ def create_bundle(target, stage):
         executable = folder / ("Pinleaf.exe" if target == "windows" else "pinleaf")
     executable.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(binary(target), executable)
+    if target != "macos":
+        strip_executable(executable, target)
     executable.chmod(0o755)
     notices(resources, target)
     if target == "linux":
@@ -137,8 +155,14 @@ def archive(target, folder):
     if target == "macos":
         subprocess.run(["ditto", "-c", "-k", "--norsrc", "--keepParent", folder, path], check=True)
     elif target == "linux":
+        def portable(info):
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            info.mtime = int(info.mtime)
+            return info
+
         with tarfile.open(path, "w:gz") as out:
-            out.add(folder, arcname="Pinleaf")
+            out.add(folder, arcname="Pinleaf", filter=portable)
     else:
         with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as out:
             for source in sorted(folder.rglob("*")):

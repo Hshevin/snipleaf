@@ -8,7 +8,7 @@
 
 #define APP_ID "io.github.hshevin.pinleaf"
 static GtkStatusIcon *tray;
-static GtkWidget *launcher, *capture_button;
+static GtkWidget *launcher, *capture_button, *paste_button;
 static GHashTable *pins;
 static GdkPixbuf *icon;
 static gboolean wayland, busy, first, fallback, pending, quitting;
@@ -450,6 +450,7 @@ static void launcher_button(GtkWidget *row, const char *label, int tag, const ch
     g_signal_connect(button, "clicked", G_CALLBACK(launcher_action), GINT_TO_POINTER(tag));
     gtk_box_pack_start(GTK_BOX(row), button, FALSE, FALSE, 0);
     if (tag == CAPTURE) capture_button = button;
+    if (tag == PASTE) paste_button = button;
 }
 
 // GNOME and Wayland desktops may not expose an XEmbed tray. Keep an explicit, closable entry.
@@ -500,6 +501,56 @@ static gboolean begin_capture(gpointer unused) {
     return G_SOURCE_REMOVE;
 }
 
+static gboolean focused(void) {
+    GList *tops = gtk_window_list_toplevels();
+    gboolean active = FALSE;
+    for (GList *i = tops; i; i = i->next) {
+        if (gtk_widget_get_visible(i->data) && gtk_window_is_active(GTK_WINDOW(i->data))) {
+            active = TRUE;
+            break;
+        }
+    }
+    g_list_free(tops);
+    return active;
+}
+
+static gboolean paste_after_present(gpointer unused) {
+    (void)unused;
+    pending = FALSE;
+    if (!available()) return G_SOURCE_REMOVE;
+    if (focused()) {
+        paste_image();
+        return G_SOURCE_REMOVE;
+    }
+    // No automatic activation was granted. A foreground action supplies a new seat serial.
+    // Never keep an outstanding request to read some later, unrelated clipboard selection.
+    GtkWidget *dialog = gtk_message_dialog_new(GTK_WINDOW(launcher), GTK_DIALOG_MODAL, GTK_MESSAGE_INFO,
+        GTK_BUTTONS_NONE, "从剪贴板贴图");
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog),
+        "Wayland 需要前台窗口才能读取剪贴板。点击“贴图”或按回车继续。");
+    gtk_dialog_add_buttons(GTK_DIALOG(dialog), "取消", GTK_RESPONSE_CANCEL, "贴图", GTK_RESPONSE_ACCEPT, NULL);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
+    busy = TRUE;
+    int response = gtk_dialog_run(GTK_DIALOG(dialog));
+    busy = FALSE;
+    if (response == GTK_RESPONSE_ACCEPT && focused()) paste_image();
+    gtk_widget_destroy(dialog);
+    return G_SOURCE_REMOVE;
+}
+
+static void request_paste(void) {
+    if (GDK_IS_X11_DISPLAY(gdk_display_get_default()) || focused()) {
+        paste_image();
+        return;
+    }
+    // A desktop shortcut can invoke --paste with no focused client surface.
+    update_launcher();
+    gtk_widget_grab_focus(paste_button);
+    gtk_window_present(GTK_WINDOW(launcher));
+    pending = TRUE;
+    g_timeout_add(180, paste_after_present, NULL);
+}
+
 static void command(int action, gboolean wait_for_menu) {
     if (action == QUIT && !busy) {
         quitting = TRUE;
@@ -518,7 +569,7 @@ static void command(int action, gboolean wait_for_menu) {
             else g_idle_add(begin_capture, NULL);
             break;
         }
-        case PASTE: paste_image(); break;
+        case PASTE: request_paste(); break;
         case CLOSE_ALL: sendLeaf(PL_CLOSE_PINS, 0); break;
         case HELP:
             pl_report(wayland ?

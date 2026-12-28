@@ -34,8 +34,11 @@ def check_archives(targets):
         if target == "linux":
             with tarfile.open(unsigned) as archive:
                 found = {member.name: archive.extractfile(member).read() for member in archive if member.isfile()}
+                require(all(not (m.uid or m.gid or m.uname or m.gname) for m in archive.getmembers()),
+                        "Local account data in tar header")
                 require(archive.getmember("Pinleaf/pinleaf").mode & 0o111, "Missing execute bit")
-                require(found["Pinleaf/pinleaf"][:5] == b"\x7fELF\x02", "Missing 64-bit ELF")
+                exe = found["Pinleaf/pinleaf"]
+                require(exe[:5] == b"\x7fELF\x02" and exe[18:20] == b"\x3e\0", "Missing x86-64 ELF")
         else:
             with zipfile.ZipFile(unsigned) as archive:
                 require(archive.testzip() is None, f"Corrupt ZIP {name}")
@@ -48,17 +51,24 @@ def check_archives(targets):
                 require(b"PerMonitorV2" in exe and "Pinleaf.exe".encode("utf-16le") in exe,
                         "Missing application manifest or version resource")
             if apple:
+                exe = found["Pinleaf.app/Contents/MacOS/Pinleaf"]
+                require(exe[:8] == b"\xcf\xfa\xed\xfe\x0c\0\0\x01", "Missing arm64 Mach-O")
+                require(b"SCScreenshotManager" in exe and b"pinleaf_test_next_cgimage" not in exe,
+                        "Unexpected screen capture backend")
                 info = plistlib.loads(found["Pinleaf.app/Contents/Info.plist"])
                 require(info["LSUIElement"] and info["CFBundleIdentifier"] == "io.github.hshevin.pinleaf",
                         "Invalid menu bar bundle")
                 require(info["CFBundleShortVersionString"] == VERSION, "Invalid bundle version")
                 if current() == "macos":
+                    (ROOT / "tmp").mkdir(exist_ok=True)
                     with tempfile.TemporaryDirectory(dir=ROOT / "tmp") as unpacked:
                         subprocess.run(["ditto", "-x", "-k", unsigned, unpacked], check=True)
                         bundle = Path(unpacked) / "Pinleaf.app"
                         subprocess.run(["codesign", "--verify", "--deep", "--strict", bundle], check=True)
                         # This entry returns before any AppKit, hotkey or clipboard setup.
                         subprocess.run([bundle / "Contents/MacOS/Pinleaf", "--help"], check=True)
+        require(all(os.fsencode(path) not in exe for path in {str(ROOT), ROOT.as_posix()}),
+                f"Local build path in executable {name}")
         require(expected == found, f"Package differs from staged tree {name}")
         require((contents / "licenses/marki.lock").read_text().strip() == REVISION, "Wrong MarkI lock")
         for doc in ("QUICKSTART.md", "THIRD_PARTY.md"):
