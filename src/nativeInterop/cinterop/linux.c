@@ -124,8 +124,9 @@ int pl_present(int id, int mode, double x, double y, double width, double height
     int w = MAX(1, (int)lround(width)), h = MAX(1, (int)lround(height));
     int left = (int)lround(x), top = (int)lround(y);
     GdkRectangle work;
-    GdkMonitor *monitor = window ? gdk_display_get_monitor_at_window(gdk_display_get_default(),
-        gtk_widget_get_window(window)) : pointer_monitor();
+    GdkDisplay *display = gdk_display_get_default();
+    GdkMonitor *monitor = window ? gdk_display_get_monitor_at_window(display, gtk_widget_get_window(window)) :
+        mode == PL_FROM_SCREEN ? gdk_display_get_monitor_at_point(display, left, top) : pointer_monitor();
     if (!monitor) return 0;
     gdk_monitor_get_workarea(monitor, &work);
     if (mode == PL_ADJUST) {
@@ -138,7 +139,11 @@ int pl_present(int id, int mode, double x, double y, double width, double height
         left = work.x + (work.width - w) / 2 + offset;
         top = work.y + (work.height - h) / 2 + offset;
     }
-    if (mode != PL_FROM_SCREEN) {
+    if (mode == PL_FROM_SCREEN) {
+        // An enlarged tiny selection at the far edge must remain reachable on the source monitor.
+        if (w <= work.width) left = CLAMP(left, work.x, work.x + work.width - w);
+        if (h <= work.height) top = CLAMP(top, work.y, work.y + work.height - h);
+    } else {
         int margin = MIN(32, MIN(w, h));
         left = CLAMP(left, work.x - w + margin, work.x + work.width - margin);
         top = CLAMP(top, work.y - h + margin, work.y + work.height - margin);

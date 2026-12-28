@@ -40,9 +40,10 @@ void pl_report(const char *message) {
 void pl_denied(const char *message) { pl_report(message); }
 void pl_completed(void) {}
 
-static RECT workArea(HWND window = nullptr) {
+static RECT workArea(HWND window = nullptr, const POINT *origin = nullptr) {
     POINT point = {};
-    GetCursorPos(&point);
+    if (origin) point = *origin;
+    else if (!window) GetCursorPos(&point);
     HMONITOR display = window ? MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST)
                               : MonitorFromPoint(point, MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO info = {};
@@ -176,7 +177,8 @@ int pl_present(int id, int mode, double x, double y, double width, double height
     auto *pin = findPin(id);
     int left = (int)lround(x), top = (int)lround(y);
     int w = (int)fmax(1, round(width)), h = (int)fmax(1, round(height));
-    RECT work = workArea(pin ? pin->window : nullptr);
+    const POINT origin = {left, top};
+    RECT work = workArea(pin ? pin->window : nullptr, mode == PL_FROM_SCREEN ? &origin : nullptr);
     if (mode == PL_ADJUST) {
         if (!pin) return 0;
         RECT rect = {};
@@ -188,7 +190,10 @@ int pl_present(int id, int mode, double x, double y, double width, double height
         left = work.left + (work.right - work.left - w) / 2 + offset;
         top = work.top + (work.bottom - work.top - h) / 2 + offset;
     }
-    if (mode != PL_FROM_SCREEN) {
+    if (mode == PL_FROM_SCREEN) {
+        if (w <= work.right - work.left) left = (int)fmax(work.left, fmin(left, work.right - w));
+        if (h <= work.bottom - work.top) top = (int)fmax(work.top, fmin(top, work.bottom - h));
+    } else {
         int margin = (int)fmin(40, fmin(w, h));
         left = (int)fmax(work.left - w + margin, fmin(left, work.right - margin));
         top = (int)fmax(work.top - h + margin, fmin(top, work.bottom - margin));

@@ -60,6 +60,11 @@ static int verifyHiddenWindows(void) {
         if (app.windows.count != 1 || app.windows[@2] != two) return 11;
         sendLeaf(PL_CLOSE_PINS, 0);
         if (app.windows.count != 0) return 12;
+        NSRect work = NSScreen.screens.firstObject.visibleFrame;
+        if (!pl_present(91, PL_FROM_SCREEN, NSMaxX(work) - 4, -NSMinY(work) - 4, 44, 44, 1)) return 16;
+        LeafPanel *corner = app.windows[@91];
+        if (!corner || corner.visible || !NSContainsRect(work, corner.frame)) return 17;
+        pl_close(91);
         return 0;
     } @finally {
         [app.privateBoard releaseGlobally];

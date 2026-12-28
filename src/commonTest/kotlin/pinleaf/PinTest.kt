@@ -22,4 +22,25 @@ class PinTest {
         assertEquals(1.0, p2.opacity)
         p2.close()
     }
+
+    @Test fun thinImagesHaveADragTargetWithoutStretchingTheImage() {
+        Pin(pattern(3, 420), Pt(3.0, 420.0)).use { pin ->
+            assertEquals(Pt(24.0, 420.0), pin.size)
+            assertEquals(Rect(10.0, 0.0, 3.0, 420.0), pin.content(24.0, 420.0))
+            val original = pin.image.copyRgba()
+            offscreen(24, 420) { pin.paint(it, 24.0, 420.0) }.use { preview ->
+                assertEquals(pin.image.pixel(1, 45), preview.pixel(11, 45))
+                assertEquals(Rgba(31, 39, 49), preview.pixel(9, 45))
+                assertEquals(Rgba(31, 39, 49), preview.pixel(13, 45))
+            }
+            pin.adjust(-18.0, false)
+            assertEquals(24.0, pin.size.x)
+            assertContentEquals(original, pin.image.copyRgba())
+        }
+        Pin(pattern(4, 4), Pt(4.0, 4.0)).use { pin ->
+            assertEquals(Pt(44.0, 44.0), pin.size)
+            assertEquals(Rect(0.0, 0.0, 44.0, 44.0), pin.content(44.0, 44.0))
+            assertEquals(4, pin.image.width)
+        }
+    }
 }

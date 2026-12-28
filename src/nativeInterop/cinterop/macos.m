@@ -25,11 +25,11 @@ static NSImage *statusIcon(void) {
     return icon;
 }
 
-static NSScreen *pointerScreen(void) {
-    NSPoint p = NSEvent.mouseLocation;
+static NSScreen *screenAt(NSPoint p) {
     for (NSScreen *screen in NSScreen.screens) if (NSPointInRect(p, screen.frame)) return screen;
     return NSScreen.mainScreen ?: NSScreen.screens.firstObject;
 }
+static NSScreen *pointerScreen(void) { return screenAt(NSEvent.mouseLocation); }
 
 static BOOL activeSession(void) {
     NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
@@ -209,7 +209,8 @@ void pl_close(int id) {
 
 int pl_present(int id, int mode, double x, double y, double width, double height, double opacity) {
     LeafPanel *pin = app.windows[@(id)];
-    NSScreen *screen = pin.screen ?: pointerScreen();
+    NSScreen *screen = mode == PL_FROM_SCREEN ? screenAt(NSMakePoint(x, -y - .01)) : (pin.screen ?: pointerScreen());
+    if (!screen) return 0;
     NSRect work = screen.visibleFrame;
     NSRect frame = NSMakeRect(0, 0, MAX(1, width), MAX(1, height));
     if (mode == PL_ADJUST) {
@@ -225,7 +226,12 @@ int pl_present(int id, int mode, double x, double y, double width, double height
         frame.origin.x = NSMidX(work) - frame.size.width * .5 + cascade;
         frame.origin.y = NSMidY(work) - frame.size.height * .5 - cascade;
     }
-    if (mode != PL_FROM_SCREEN) {
+    if (mode == PL_FROM_SCREEN) {
+        if (frame.size.width <= work.size.width)
+            frame.origin.x = MAX(NSMinX(work), MIN(frame.origin.x, NSMaxX(work) - frame.size.width));
+        if (frame.size.height <= work.size.height)
+            frame.origin.y = MAX(NSMinY(work), MIN(frame.origin.y, NSMaxY(work) - frame.size.height));
+    } else {
         CGFloat margin = MIN(32, MIN(frame.size.width, frame.size.height));
         frame.origin.x = MAX(NSMinX(work) - frame.size.width + margin, MIN(frame.origin.x, NSMaxX(work) - margin));
         frame.origin.y = MAX(NSMinY(work) - frame.size.height + margin, MIN(frame.origin.y, NSMaxY(work) - margin));

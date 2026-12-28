@@ -5,12 +5,14 @@ import kotlin.math.*
 
 /** The view changes size and opacity. The owned bitmap always stays at its original resolution. */
 class Pin(val image: RasterImage, initial: Pt) : AutoCloseable {
+    private companion object { const val MIN_TARGET = 24.0 }
+
     val base: Pt
     var zoom = 1.0
         private set
     var opacity = 1.0
         private set
-    val size get() = base * zoom
+    val size get() = Pt(max(MIN_TARGET, base.x * zoom), max(MIN_TARGET, base.y * zoom))
 
     init {
         require(initial.x > 0 && initial.y > 0)
@@ -30,10 +32,18 @@ class Pin(val image: RasterImage, initial: Pt) : AutoCloseable {
 
     fun reset() { opacity = 1.0; zoom = 1.0 }
 
+    /** A one-pixel strip still has a usable drag target. Only the view receives the extra margin. */
+    internal fun content(width: Double, height: Double): Rect {
+        val w = if (base.x * zoom < MIN_TARGET) min(width, max(1.0, base.x * zoom)) else width
+        val h = if (base.y * zoom < MIN_TARGET) min(height, max(1.0, base.y * zoom)) else height
+        return Rect(floor((width - w) / 2), floor((height - h) / 2), w, h)
+    }
+
     fun paint(c: Canvas, width: Double, height: Double) {
-        val area = Rect(0.0, 0.0, width, height)
+        val area = content(width, height)
+        if (area.w < width || area.h < height) c.fill(Rect(0.0, 0.0, width, height), Rgba(31, 39, 49))
         c.fill(area, Rgba(244, 245, 246))
-        c.image(image, area, sampling = if (width >= image.width) ImageSampling.NEAREST else ImageSampling.LINEAR)
+        c.image(image, area, sampling = if (area.w >= image.width) ImageSampling.NEAREST else ImageSampling.LINEAR)
     }
 
     override fun close() { image.close() }
