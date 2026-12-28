@@ -59,7 +59,7 @@ wine ./pinleaf.exe
 sleep .5
 shot wine-menu
 xwininfo -root -tree | head -35
-xdotool mousemove 295 240 click 1
+quit_from_popup
 sleep 1.4
 shot wine-quit
 if kill -0 "$pid" 2>/dev/null; then echo 'still running'; exit 7; fi

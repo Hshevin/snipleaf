@@ -15,14 +15,18 @@ sleep 1
 shot tray-first
 keys Escape
 xdotool mousemove --window "$tray" 18 18 click 1
-shot tray-menu
-keys Home Return
 window 'Pinleaf .*截图'
 drag 255 159 912 510
 shot tray-screen
 keys Escape
+xclip -selection clipboard -t image/png -i </host/card.png
+xdotool mousemove --window "$tray" 18 18 click 2
+window 'Pinleaf .*贴图'
+shot tray-clipboard
+keys shift+Escape
 xdotool mousemove --window "$tray" 18 18 click 3
 sleep .3
+shot tray-menu
 keys Home Down Down Right
 shot tray-pairs
 keys Home Down Return
@@ -37,6 +41,19 @@ keys Escape
 xdotool mousemove --window "$tray" 18 18 click 3
 sleep .3
 shot tray-rebound
+keys End Up Up Right
+shot tray-options
+keys Home Return
+config="$XDG_CONFIG_HOME/io.github.hshevin.pinleaf/desktop-v2"
+grep -q '^0 1 false false$' "$config"
+xdotool mousemove --window "$tray" 18 18 click 3
+sleep .3
+keys End Up Up Right Home Down Right
+shot tray-replay-settings
+keys Home Down Down Return
+grep -q '^5 1 false false$' "$config"
+xdotool mousemove --window "$tray" 18 18 click 3
+sleep .3
 keys End Return
 sleep .35
 if kill -0 "$pid" 2>/dev/null; then echo "still running"; exit 7; fi

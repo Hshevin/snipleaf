@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from native import VERSION, binary, TARGETS  # noqa: E402
 
 CASES = ("app-linux", "scale", "offset", "tray", "save-linux", "portal", "lock", "weston", "consumer",
-         "app-windows", "win-scale", "save-windows", "win-consumer", "suites")
+         "features-linux", "features-windows", "app-windows", "win-scale", "save-windows", "win-consumer", "suites")
 
 
 def need(ok, message):
@@ -27,13 +27,13 @@ def need(ok, message):
         raise SystemExit(message)
 
 
-def stage(cases):
+def stage(cases, debug=False):
     for name in ("vm", "linux", "initrd.gz", "share/debian.tar", "share/wine-env"):
         path = GUEST / name
         need(path.is_file() and not path.is_symlink(), f"Missing the private VM fixture {path}")
     need(GUEST.resolve() == GUEST and SHARE.resolve() == SHARE, "Use a guest directory owned by this checkout")
     EVIDENCE.mkdir(exist_ok=True)
-    for file in ("environment.sh", "wine.sh", "edit.sh", "screen.c", "conflict.c", "portal.c", "tray.c"):
+    for file in ("environment.sh", "wine.sh", "edit.sh", "features.sh", "screen.c", "conflict.c", "portal.c", "tray.c"):
         shutil.copyfile(SCRIPTS / file, SHARE / file)
     shutil.copyfile(ROOT / "tmp/checks/card.png", SHARE / "card.png")
     for key, ext in (("linux", "kexe"), ("windows", "exe")):
@@ -44,6 +44,11 @@ def stage(cases):
         if ("consumer" if key == "linux" else "win-consumer") in cases:
             path = ROOT / "examples/consumer/build/bin" / target / f"debugExecutable/region-consumer.{ext}"
             shutil.copyfile(path, SHARE / f"consumer.{ext}")
+        if debug:
+            exe = ROOT / "build/bin" / target / f"debugExecutable/pinleaf.{ext}"
+            shutil.copyfile(exe, SHARE / ("pinleaf." + ext))
+            print(f"Debug {key}  {hashlib.sha256(exe.read_bytes()).hexdigest()}", flush=True)
+            continue
         name = f"Pinleaf-{VERSION}-{label}" + (".tar.gz" if key == "linux" else ".zip")
         archive = ROOT / "dist" / name
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -56,7 +61,7 @@ def stage(cases):
                 content = data.read("Pinleaf/Pinleaf.exe")
         (SHARE / ("pinleaf." + ext)).write_bytes(content)
         print(f"{name}  {digest}", flush=True)
-    if "app-windows" in cases or "win-scale" in cases:
+    if {"app-windows", "win-scale", "features-windows"}.intersection(cases):
         subprocess.run(["sh", str(SCRIPTS / "build-probe.sh")], check=True, cwd=ROOT)
     (SHARE / "pinleaf-isolated").write_text("Pinleaf disposable VM only\n")
 
@@ -77,6 +82,7 @@ def run(case):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", nargs="*", metavar="CASE", help=", ".join(CASES))
+    parser.add_argument("--debug", action="store_true", help="Use freshly linked debug executables instead of archives")
     args = parser.parse_args()
     cases = args.case or CASES
     need(all(c in CASES for c in cases), "Unknown check name")
@@ -84,7 +90,7 @@ def main():
     lock = GUEST / "pinleaf.lock"
     fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
-        stage(cases)
+        stage(cases, args.debug)
         for case in cases:
             run(case)
     finally:

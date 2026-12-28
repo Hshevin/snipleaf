@@ -49,7 +49,7 @@ exercise_editor() {
     click_at 779 653
     shot "$1-brush"
     click_at 813 653
-    click_at 531 653
+    click_at 497 653
     shot "$1-mosaic"
     xdotool mousemove 489 512 click --repeat 2 --delay 68 1
     inspect_clipboard "$1" edited

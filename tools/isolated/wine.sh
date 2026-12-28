@@ -12,6 +12,14 @@ for face in 'Tahoma' 'MS Shell Dlg' 'MS Shell Dlg 2' 'Microsoft Sans Serif' 'MS 
     wine reg add 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink' /v "$face" /t REG_MULTI_SZ /d 'wqy-zenhei.ttc,WenQuanYi Zen Hei' /f
 done
 wine --version
+# Anchor to the actual popup frame. Wine does not consistently route keyboard events to a tray popup.
+quit_from_popup() {
+    size=$(xwininfo -root -tree | awk '/pinleaf.exe.*\+200\+100/ {print $(NF-1);exit}')
+    echo "popup $size"
+    height=$(echo "$size" | sed -E 's/^[0-9]+x([0-9]+)\+.*/\1/')
+    test "$height" -gt 125
+    xdotool mousemove 300 "$((100+height-12))" click 1
+}
 wine_dpi() {
     wine reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d "$1" /f
     wine reg add 'HKCC\Software\Fonts' /v LogPixels /t REG_DWORD /d "$1" /f

@@ -33,7 +33,7 @@ cp saved.png /host/evidence/wine-saved.png
 xdotool mousemove 200 100
 wine ./pinleaf.exe
 sleep .7
-xdotool mousemove 295 240 click 1
+quit_from_popup
 sleep 1.2
 if kill -0 "$pid" 2>/dev/null; then echo 'still running'; exit 7; fi
 wait "$pid"

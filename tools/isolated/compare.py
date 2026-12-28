@@ -52,6 +52,37 @@ def editor(prefix, card, reference):
     print(f"{prefix}: all {full.width * full.height} desktop pixels, {ink} blue ink and {cells} mosaic changes")
 
 
+def features(prefix, card):
+    reference = card.crop((312, 172, 912, 572))
+    transposed = reference.transpose(Image.Transpose.TRANSPOSE)
+    for kind, expected in (("quick", reference), ("playback", reference),
+                           ("transpose", transposed), ("restored", transposed)):
+        actual = pixels(f"{prefix}-{kind}")
+        check(actual.size == expected.size and actual.tobytes() == expected.tobytes(),
+              f"Wrong {kind} result on {prefix}, got {actual.size}")
+    source = card.getpixel((512, 322))[:3]
+    for kind, value in (("capture", "#%02X%02X%02X" % source), ("rgb", "rgb(%d, %d, %d)" % source),
+                        ("pin", "#%02X%02X%02X" % source)):
+        observed = (EVIDENCE / f"{prefix}-{kind}.txt").read_text().strip()
+        check(observed == value, f"Incorrect {prefix} {kind} color {observed} vs {value}")
+    show = pixels(f"{prefix}-turn").crop((412, 72, 812, 672))
+    check(show.tobytes() == transposed.tobytes(), f"Pin presentation differs on {prefix}")
+    lens = pixels(f"{prefix}-lens").crop((412, 72, 812, 672))
+    check(lens.tobytes() != show.tobytes(), f"No pin magnifier on {prefix}")
+    live = pixels(f"{prefix}-live")
+    check(live.crop((128, 155, 210, 237)).tobytes() == card.crop((128, 155, 210, 237)).tobytes(),
+          f"Edited selection lost after replay on {prefix}")
+    art = pixels(f"{prefix}-new-art")
+    check(art.size == (805, 496), f"Edited extent on {prefix}")
+    def red(x, y):
+        pixel = art.getpixel((x - 180, y - 130))
+        return pixel[0] > 222 and pixel[1] < 138 and pixel[2] < 140
+    check(any(red(x, y) for x in range(450, 464) for y in range(235, 253)), f"Missing edited vertex on {prefix}")
+    check(not red(456, 326), f"Old vertex retained on {prefix}")
+    check(any(red(x, y) for x in range(625, 685) for y in range(256, 310)), f"Missing text on {prefix}")
+    print(f"{prefix}: exact quick-save, playback, rotated pin, recovered output, HEX/RGB, edited line and text")
+
+
 def wayland(card):
     copied = pixels("weston-clipboard")
     check(copied.size == card.size and copied.tobytes() == card.tobytes(), "Wrong Wayland clipboard content")
@@ -88,6 +119,8 @@ def main():
         card = photo.convert("RGBA")
     selected = (256, 102, 1008, 620)
     reference = card.crop(selected)
+    for platform in ("gtk", "wine"):
+        features(platform, card)
     wayland(card)
     offset_display()
     for name in ("x11-plain", "wine-plain", "x11-2x-plain", "wine-2x-plain", "portal-plain", "portal-cancel"):
