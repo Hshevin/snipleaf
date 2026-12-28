@@ -6,9 +6,9 @@ import io.github.hshevin.marki.Rgba
 import kotlin.math.*
 
 enum class Action(val label: String, val key: String, val shortcut: String = key.uppercase()) {
-    MOVE("移动选区", "v"), BOX("矩形", "r"), ARROW("箭头", "a"), LINE("直线与折线", "l"), BRUSH("画笔", "b"), TEXT("文字", "t"),
+    MOVE("移动选区", "v"), BOX("矩形", "r"), ARROW("箭头 · Tab 切换直线", "a"), LINE("拖画直线 · 点画折线", "l"), BRUSH("画笔", "b"), TEXT("文字", "t"),
     MOSAIC("马赛克", "m"), STYLE("颜色与粗细", "i"), UNDO("撤销", "z", "Z"), REDO("重做", "y", "Y"),
-    PIN("贴到桌面", "p"), SAVE("另存为 PNG", "s"), CANCEL("取消", "escape", "Esc"), COPY("复制", "enter", "Enter");
+    PIN("贴到桌面", "p"), SAVE("另存 PNG · Shift 快存", "s"), CANCEL("取消", "escape", "Esc"), COPY("复制", "enter", "Enter");
 
     val tool get() = this <= MOSAIC
     val group get() = when (this) {

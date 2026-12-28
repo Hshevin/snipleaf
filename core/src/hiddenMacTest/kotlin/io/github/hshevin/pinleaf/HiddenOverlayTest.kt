@@ -68,6 +68,13 @@ class HiddenOverlayTest {
         val input = view.subviews.filterIsInstance<NSTextField>().single()
         input.stringValue = "中文标注"
         view.mouse(NSEventTypeLeftMouseDown, 317.0, 89.0)
+        view.key("z", 6u)
+        view.key("y", 16u)
+        view.key("e", 14u)
+        val reopened = view.subviews.filterIsInstance<NSTextField>().single()
+        assertEquals("中文标注", reopened.stringValue)
+        reopened.stringValue = "中文续编"
+        view.mouse(NSEventTypeLeftMouseDown, 317.0, 89.0)
         view.snapshot("appkit-region")
         view.key("\r", 36u)
         assertTrue(source.isClosed)

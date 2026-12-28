@@ -178,7 +178,9 @@ static NSString *keyName(NSEvent *e) {
     [_input setAccessibilityLabel:@"标注文字"];
     [self addSubview:_input];
     [self.window makeFirstResponder:_input];
-    if (initial.length) [_input selectText:nil];
+    // Reusing the active field editor must not start a second editing session. On a
+    // non-key panel selectText: can synchronously end editing and remove the new field.
+    if (initial.length) _input.currentEditor.selectedRange = NSMakeRange(0, initial.length);
 }
 
 - (void)endInput:(BOOL)accept {

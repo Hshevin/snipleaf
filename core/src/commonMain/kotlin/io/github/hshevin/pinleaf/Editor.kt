@@ -279,12 +279,12 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
         move(p, mods)
         val d = drag
         drag = null
+        if (d != null) precision = false
         when (d) {
             is Drag.Select -> if (crop != null) {
                 history.clear()
                 tool = Action.MOVE
                 hideTools = false
-                precision = false
             } else crop = d.before
             is Drag.Edit -> history.replace(d.preview)
             is Drag.Ink -> {
@@ -450,7 +450,11 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
             return Effect.Cancel
         }
         if (key == "secondary") return endShape()
-        if (key == "alt" || key == "alt-up") { alt = key == "alt"; return Effect.None }
+        if (key == "alt" || key == "alt-up") {
+            alt = key == "alt"
+            if (!alt && drag == null && crop != null) precision = false
+            return Effect.None
+        }
         if (key == "shift" && magnifying) {
             rgb = !rgb
             copied = false

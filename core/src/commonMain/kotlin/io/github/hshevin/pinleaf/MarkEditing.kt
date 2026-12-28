@@ -104,6 +104,8 @@ internal class MarkFrame(val mark: Mark, private val ratio: Double, private val 
 
     fun hit(p: Pt): Int? {
         val tolerance = 7 / ratio
+        if (mark is Mark.Brush && max(box.w, box.h) < tolerance && box.distanceTo(p) <= tolerance)
+            return MOVE_MARK
         if (turn != null && turn.distanceTo(p) <= tolerance) return TURN
         val i = grips.indices.minByOrNull { grips[it].distanceTo(p) }
         if (i != null && grips[i].distanceTo(p) <= tolerance) return i
