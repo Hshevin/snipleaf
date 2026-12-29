@@ -57,12 +57,14 @@ class Pin(val image: RasterImage, initial: Pt) : AutoCloseable {
     private var rgb = false
     private var copied = false
 
+    // A compositor can choose a different outer aspect ratio. Keep this separate from zoom.
+    private var allocation: Pt? = null
     private val display: Pt get() {
         val full = orientation.size(base * zoom)
         if (!thumbnail) return full
         return full * minOf(.5, 180.0 / full.x, 120.0 / full.y)
     }
-    val size get() = display.let { Pt(max(MIN_TARGET, it.x), max(MIN_TARGET, it.y)) }
+    val size get() = allocation ?: display.let { Pt(max(MIN_TARGET, it.x), max(MIN_TARGET, it.y)) }
     val pixelSize get() = orientation.size(Pt(image.width.toDouble(), image.height.toDouble()))
 
     init {
@@ -77,6 +79,7 @@ class Pin(val image: RasterImage, initial: Pt) : AutoCloseable {
         else {
             stopInspecting()
             thumbnail = false
+            allocation = null
             val side = max(base.x, base.y)
             val maxZoom = max(zoom, min(16.0, 8192 / side))
             val minZoom = min(zoom, max(.05, 32 / side))
@@ -89,27 +92,63 @@ class Pin(val image: RasterImage, initial: Pt) : AutoCloseable {
     fun reset(displayScale: Double = 1.0) {
         stopInspecting()
         thumbnail = false
+        allocation = null
         opacity = 1.0
         zoom = image.width / (base.x * displayScale.coerceAtLeast(1.0))
     }
 
-    fun toggleThumbnail() { stopInspecting(); thumbnail = !thumbnail }
-    fun rotate(clockwise: Boolean) { stopInspecting(); orientation = orientation.rotate(clockwise) }
+    fun toggleThumbnail() { stopInspecting(); allocation = null; thumbnail = !thumbnail }
+    fun rotate(clockwise: Boolean) {
+        stopInspecting()
+        allocation = allocation?.let { Pt(it.y, it.x) }
+        orientation = orientation.rotate(clockwise)
+    }
     fun flip(vertical: Boolean) { stopInspecting(); orientation = orientation.flip(vertical) }
 
     internal fun restore(zoom: Double, opacity: Double, thumbnail: Boolean, orientation: Orientation) {
         require(zoom > 0 && zoom * max(base.x, base.y) <= 32768 && opacity in .15..1.0)
+        allocation = null
         this.zoom = zoom
         this.opacity = opacity
         this.thumbnail = thumbnail
         this.orientation = orientation
     }
 
+    internal fun resizeLimits(): ResizeLimits {
+        val full = orientation.size(base)
+        val maximum = maxOf(8192.0, size.x, size.y)
+        val ratio = full.x / full.y
+        val fits = min(display.x, display.y) >= MIN_TARGET && ratio in (MIN_TARGET / maximum)..(maximum / MIN_TARGET)
+        return ResizeLimits(Pt(MIN_TARGET, MIN_TARGET), Pt(maximum, maximum), if (fits) ratio else null)
+    }
+
+    internal data class ViewSize(val zoom: Double, val thumbnail: Boolean, val allocation: Pt?)
+    internal fun viewSize() = ViewSize(zoom, thumbnail, allocation)
+    internal fun revertResize(before: ViewSize) {
+        zoom = before.zoom
+        thumbnail = before.thumbnail
+        allocation = before.allocation
+    }
+
+    internal fun resized(outer: Pt) {
+        if (outer.x !in 1.0..32768.0 || outer.y !in 1.0..32768.0) return
+        val natural = orientation.size(base)
+        stopInspecting()
+        thumbnail = false
+        allocation = outer
+        zoom = min(outer.x / natural.x, outer.y / natural.y)
+    }
+
     /** A one-pixel strip still has a usable drag target. Only the view receives the extra margin. */
     internal fun content(width: Double, height: Double): Rect {
         val shown = display
-        val w = if (shown.x < MIN_TARGET) min(width, max(1.0, shown.x)) else width
-        val h = if (shown.y < MIN_TARGET) min(height, max(1.0, shown.y)) else height
+        val fit = if (allocation == null) 1.0 else min(width / shown.x, height / shown.y)
+        fun side(available: Double, length: Double): Double {
+            if (allocation == null && length >= MIN_TARGET) return available
+            return min(available, max(1.0, length * fit))
+        }
+        val w = side(width, shown.x)
+        val h = side(height, shown.y)
         return Rect(floor((width - w) / 2), floor((height - h) / 2), w, h)
     }
 

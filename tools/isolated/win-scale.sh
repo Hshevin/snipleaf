@@ -20,6 +20,14 @@ keys ctrl+alt+v
 window 'Pinleaf .*贴图 1'
 xdotool getwindowgeometry "$target"
 shot wine-2x-paste
+# Drag by physical pixels. GTK uses half those coordinates, PMv2 uses them directly.
+drag 1012 654 1200 784
+xdotool getwindowgeometry "$target" | tee resized
+grep -Eq 'Geometry: 940x64[78]' resized
+shot wine-2x-resized
+keys ctrl+c
+. /host/edit.sh
+inspect_clipboard wine 2x-resized-copy
 keys Escape
 xdotool mousemove 200 100
 wine ./pinleaf.exe

@@ -10,3 +10,6 @@ internal fun drawStandalone(context: COpaquePointer, draw: (Canvas) -> Unit) = w
 
 internal fun pinClipboard(owner: COpaquePointer?) =
     io.github.hshevin.marki.winClipboard(checkNotNull(owner).reinterpret(), pinLimits)
+
+internal fun bindPin(window: COpaquePointer) =
+    io.github.hshevin.marki.winToolWindow(window.reinterpret())

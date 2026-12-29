@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from native import VERSION, binary, TARGETS  # noqa: E402
 
 CASES = ("app-linux", "scale", "offset", "tray", "save-linux", "portal", "lock", "weston", "consumer",
-         "features-linux", "features-windows", "app-windows", "win-scale", "save-windows", "win-consumer", "upgrade", "suites")
+         "features-linux", "features-windows", "app-windows", "win-scale", "save-windows", "win-consumer", "upgrade", "pin-edges", "weston-pins", "suites")
 
 
 def need(ok, message):
@@ -33,7 +33,7 @@ def stage(cases, debug=False):
         need(path.is_file() and not path.is_symlink(), f"Missing the private VM fixture {path}")
     need(GUEST.resolve() == GUEST and SHARE.resolve() == SHARE, "Use a guest directory owned by this checkout")
     EVIDENCE.mkdir(exist_ok=True)
-    for file in ("environment.sh", "wine.sh", "edit.sh", "features.sh", "screen.c", "conflict.c", "portal.c", "tray.c"):
+    for file in ("environment.sh", "weston-env.sh", "wine.sh", "edit.sh", "features.sh", "screen.c", "conflict.c", "portal.c", "tray.c"):
         shutil.copyfile(SCRIPTS / file, SHARE / file)
     shutil.copyfile(ROOT / "tmp/checks/card.png", SHARE / "card.png")
     for key, ext in (("linux", "kexe"), ("windows", "exe")):
@@ -61,7 +61,7 @@ def stage(cases, debug=False):
                 content = data.read("Pinleaf/Pinleaf.exe")
         (SHARE / ("pinleaf." + ext)).write_bytes(content)
         print(f"{name}  {digest}", flush=True)
-    if {"app-windows", "win-scale", "features-windows", "upgrade"}.intersection(cases):
+    if {"app-windows", "win-scale", "features-windows", "upgrade", "pin-edges"}.intersection(cases):
         subprocess.run(["sh", str(SCRIPTS / "build-probe.sh")], check=True, cwd=ROOT)
     (SHARE / "pinleaf-isolated").write_text("Pinleaf disposable VM only\n")
 

@@ -9,7 +9,8 @@ extern "C" {
 enum {
     PL_CAPTURE = 1, PL_PASTE, PL_PAINT, PL_BUSY, PL_KEY, PL_SAVE,
     PL_SCROLL, PL_CLOSE, PL_PNG, PL_CLOSE_PINS, PL_BRAND,
-    PL_POINTER, PL_QUERY, PL_STARTUP, PL_SHUTDOWN, PL_RECOVER, PL_CONTEXT, PL_READ
+    PL_POINTER, PL_QUERY, PL_STARTUP, PL_SHUTDOWN, PL_RECOVER, PL_CONTEXT, PL_READ,
+    PL_HIT, PL_BEGIN_RESIZE, PL_RESIZE_DELTA, PL_END_RESIZE, PL_ABORT_RESIZE, PL_ALLOCATE
 };
 enum { PL_SHIFT = 1, PL_PRIMARY = 2, PL_ALT = 4 };
 enum { PL_FROM_SCREEN = 0, PL_FROM_CLIPBOARD = 1, PL_ADJUST = 2, PL_REOPEN = 3 };
@@ -26,6 +27,12 @@ typedef struct LeafEvent {
 
 typedef int (*LeafCallback)(LeafEvent *event);
 int pl_run(int start, LeafCallback callback);
+// PL_HIT returns a cursor. PL_BEGIN_RESIZE carries local x/y, density in width,
+// button/time in a/b. PL_RESIZE_DELTA uses total displacement in screen units.
+enum { PL_GRAB, PL_EW, PL_NS, PL_NWSE, PL_NESW };
+enum { PL_NO_RESIZE, PL_HOST_RESIZE, PL_SYSTEM_RESIZE };
+void *pl_window(int id);
+void pl_release_pointer(int id);
 void pl_close(int id);
 int pl_present(int id, int mode, double x, double y, double width, double height, double opacity);
 int pl_copy(const void *rgba, int width, int height);

@@ -69,7 +69,7 @@ struct PinWindow {
     HWND window;
     ID2D1HwndRenderTarget *target;
     PinWindow *next;
-    bool retry, tracking, dragging;
+    bool retry, tracking, dragging, resizing;
     POINT grab;
 };
 static PinWindow *pins;
@@ -78,6 +78,38 @@ static int count;
 static PinWindow *findPin(int id) {
     for (auto *p = pins; p; p = p->next) if (p->id == id) return p;
     return nullptr;
+}
+
+void *pl_window(int id) {
+    auto *pin = findPin(id);
+    return pin ? pin->window : nullptr;
+}
+
+static void endPointer(PinWindow *pin, bool cancel) {
+    const bool resize = pin->resizing;
+    HWND hwnd = pin->window;
+    const int id = pin->id;
+    pin->resizing = pin->dragging = false;
+    if (GetCapture() == hwnd) ReleaseCapture();
+    if (resize) sendLeaf(cancel ? PL_ABORT_RESIZE : PL_END_RESIZE, id);
+}
+void pl_release_pointer(int id) {
+    auto *pin = findPin(id);
+    if (pin) endPointer(pin, true);
+}
+
+static double pinDensity(HWND hwnd) {
+    UINT (WINAPI *query)(HWND) = nullptr;
+    FARPROC address = GetProcAddress(GetModuleHandleW(L"user32"), "GetDpiForWindow");
+    static_assert(sizeof query == sizeof address);
+    memcpy(&query, &address, sizeof query);
+    return query ? query(hwnd) / 96.0 : 1;
+}
+
+static void resizePin(PinWindow *pin, LPARAM data) {
+    POINT at = {GET_X_LPARAM(data), GET_Y_LPARAM(data)};
+    ClientToScreen(pin->window, &at);
+    sendLeaf(PL_RESIZE_DELTA, pin->id, 0, at.x - pin->grab.x, at.y - pin->grab.y);
 }
 
 static bool drawPin(PinWindow *p) {
@@ -97,7 +129,7 @@ static bool drawPin(PinWindow *p) {
     p->target->SetDpi(96, 96); // Pins on Win32 use the native desktop's pixel coordinates.
     p->target->BeginDraw();
     p->target->SetTransform(D2D1::Matrix3x2F::Identity());
-    int ok = sendLeaf(PL_PAINT, p->id, 0, 0, 0, r.right, r.bottom, 0, 0, p->target);
+    int ok = sendLeaf(PL_PAINT, p->id, 0, pinDensity(p->window), 0, r.right, r.bottom, 0, 0, p->target);
     return SUCCEEDED(p->target->EndDraw()) && ok;
 }
 
@@ -192,26 +224,41 @@ static LRESULT CALLBACK pinProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
             return 0;
         }
         case WM_CLOSE: sendLeaf(PL_CLOSE, id); return 0;
+        case WM_SETCURSOR:
+            if (LOWORD(l) == HTCLIENT && (HWND)w == hwnd) {
+                POINT p = {};
+                if (!GetCursorPos(&p) || !ScreenToClient(hwnd, &p)) break;
+                int hit = sendLeaf(PL_HIT, id, 0, p.x, p.y, pinDensity(hwnd));
+                SetCursor(LoadCursorW(nullptr, hit == PL_EW ? IDC_SIZEWE : hit == PL_NS ? IDC_SIZENS :
+                    hit == PL_NWSE ? IDC_SIZENWSE : hit == PL_NESW ? IDC_SIZENESW : IDC_SIZEALL));
+                return TRUE;
+            }
+            break;
         case WM_LBUTTONDOWN:
             SetForegroundWindow(hwnd);
             // A synthetic caption press starts a nested move loop that swallows the second click.
             pin->grab = POINT{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-            pin->dragging = true;
+            pin->resizing = sendLeaf(PL_BEGIN_RESIZE, id, 0, pin->grab.x, pin->grab.y,
+                pinDensity(hwnd), 0, 1) == PL_HOST_RESIZE;
+            if (pin->resizing) ClientToScreen(hwnd, &pin->grab);
+            pin->dragging = !pin->resizing;
             SetCapture(hwnd);
+            if (GetCapture() != hwnd) endPointer(pin, true);
             return 0;
         case WM_LBUTTONUP:
-            pin->dragging = false;
-            if (GetCapture() == hwnd) ReleaseCapture();
+            if (pin->resizing) resizePin(pin, l);
+            endPointer(pin, false);
             return 0;
-        case WM_CAPTURECHANGED:
-            pin->dragging = false;
+        case WM_CANCELMODE: case WM_CAPTURECHANGED:
+            endPointer(pin, true);
             return 0;
         case WM_LBUTTONDBLCLK:
             leafText(PL_KEY, id, (w & MK_SHIFT) ? "thumbnail" : "close", 0);
             return 0;
         case WM_MBUTTONDOWN: leafText(PL_KEY, id, "reset", 0); return 0;
         case WM_MOUSEMOVE:
-            if (pin->dragging && (w & MK_LBUTTON) && GetCapture() == hwnd) {
+            if (pin->resizing && (w & MK_LBUTTON) && GetCapture() == hwnd) resizePin(pin, l);
+            else if (pin->dragging && (w & MK_LBUTTON) && GetCapture() == hwnd) {
                 POINT at = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
                 ClientToScreen(hwnd, &at);
                 SetWindowPos(hwnd, nullptr, at.x - pin->grab.x, at.y - pin->grab.y, 0, 0,
@@ -219,8 +266,12 @@ static LRESULT CALLBACK pinProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
             } else if (GetKeyState(VK_MENU) & 0x8000) inspect(pin, GET_X_LPARAM(l), GET_Y_LPARAM(l));
             return 0;
         case WM_MOUSELEAVE: pin->tracking = false; sendLeaf(PL_POINTER, id); return 0;
-        case WM_KILLFOCUS: sendLeaf(PL_POINTER, id); break;
+        case WM_KILLFOCUS:
+            if (pin->resizing) endPointer(pin, true);
+            sendLeaf(PL_POINTER, id);
+            break;
         case WM_RBUTTONUP: {
+            if (pin->resizing) { endPointer(pin, true); return 0; }
             RECT r = {};
             GetClientRect(hwnd, &r);
             sendLeaf(PL_CONTEXT, id, 0, GET_X_LPARAM(l), GET_Y_LPARAM(l), r.right, r.bottom);
@@ -254,7 +305,12 @@ static LRESULT CALLBACK pinProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
                 case VK_SHIFT:
                     if (l & (1L << 30)) return 0;
                     key = "shift"; break;
-                case VK_ESCAPE: key = "escape"; break;
+                case VK_ESCAPE:
+                    if (pin->resizing) { endPointer(pin, true); return 0; }
+                    key = "escape"; break;
+                case 'X':
+                    if (l & (1L << 30)) return 0;
+                    key = "x"; break;
                 case 'W': key = "close"; break;
                 case 'C': key = "c"; break;
                 case 'S': key = "save"; break;
@@ -692,7 +748,7 @@ static void command(UINT action) {
         case HELP:
             report(L"在指针所在的屏幕拖动框选。回车或双击复制，P 贴图，S 保存，Esc 取消。\n\n"
                 L"V 移动 · R 矩形 · A 箭头 · L 折线 · B 画笔 · T 文字 · M 马赛克。I 调整颜色和粗细，G 自定义颜色，Z/Y 撤销重做，H 收起工具条。\n\n"
-                L"拖动贴图移动，滚轮缩放，按住 Shift 滚动调透明度。按 1 / 2 旋转，3 / 4 镜像。Esc 关闭当前贴图，贴图快捷键优先找回。\n\n"
+                L"拖动贴图移动，拖边角或滚轮缩放。X 开启鼠标穿透，常驻菜单可取消全部穿透。按住 Shift 滚动调透明度。按 1 / 2 旋转，3 / 4 镜像。Esc 关闭当前贴图，贴图快捷键优先找回。\n\n"
                 L"Alt 放大，C 取色。Shift + S 快存到图片文件夹的 Pinleaf 目录。截图回放和重启恢复默认关闭。");
             break;
         default:

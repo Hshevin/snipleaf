@@ -62,6 +62,7 @@ private class Desktop : AutoCloseable, PinWindows {
     private var files: LocalFiles? = null
     private var preferences = Preferences()
     private val board = PinBoard(this)
+    private val windows = mutableMapOf<Int, PinTool>()
     private var stopped = false
     private var pasting = false
 
@@ -202,7 +203,10 @@ private class Desktop : AutoCloseable, PinWindows {
             PL_CLOSE -> { if (id == 0) capture?.cancel() else board.dismiss(id); return 1 }
             PL_PAINT -> {
                 if (data == null || width <= 0 || height <= 0) return 0
-                drawStandalone(data!!) { c -> board[id]?.paint(c, width, height) }
+                drawStandalone(data!!) { c ->
+                    board[id]?.paint(c, width, height)
+                    windows[id]?.paintHint(c, width, height, x)
+                }
                 return 1
             }
             PL_SAVE -> return if (export?.writePng(key) == true) 1 else 0
@@ -211,7 +215,43 @@ private class Desktop : AutoCloseable, PinWindows {
         if (type == PL_KEY && control(id, key)) return 1
         val pin = board[id] ?: return 0
         val point = Pt(x, y)
+        val window = windows[id]
+        when (type) {
+            PL_HIT -> return when (window?.edge(point, width)) {
+                ResizeEdge.LEFT, ResizeEdge.RIGHT -> PL_EW
+                ResizeEdge.TOP, ResizeEdge.BOTTOM -> PL_NS
+                ResizeEdge.TOP_LEFT, ResizeEdge.BOTTOM_RIGHT -> PL_NWSE
+                ResizeEdge.TOP_RIGHT, ResizeEdge.BOTTOM_LEFT -> PL_NESW
+                null -> PL_GRAB
+            }.toInt()
+            PL_BEGIN_RESIZE -> {
+                if (stopped || capture != null || export != null || pasting) return 0
+                return when (window?.begin(point, width, a, b.toUInt())) {
+                    ResizeMode.HOST -> PL_HOST_RESIZE
+                    ResizeMode.SYSTEM -> PL_SYSTEM_RESIZE
+                    else -> PL_NO_RESIZE
+                }.toInt()
+            }
+            PL_RESIZE_DELTA -> { window?.move(point); return 1 }
+            PL_END_RESIZE, PL_ABORT_RESIZE -> {
+                window?.end(type == PL_ABORT_RESIZE)
+                pl_invalidate(id)
+                return 1
+            }
+            PL_ALLOCATE -> {
+                if (data == pl_window(id)) window?.allocated()
+                return 1
+            }
+        }
+        if (window?.dragging == true) return 1
+        if (type == PL_KEY && (key == "passthrough" || key == "x" && !mods.primary && !mods.alt ||
+                key == "escape" && window?.passthrough == true)) {
+            pl_release_pointer(id)
+            if (window?.toggleInput() != true) pl_report("无法切换鼠标穿透。可从常驻菜单隐藏并重新显示贴图。")
+            return 1
+        }
         fun adjust(center: Pt = Pt(.5, .5)) {
+            window?.programmatic()
             pl_present(id, PL_ADJUST.toInt(), center.x, center.y, pin.size.x, pin.size.y, pin.opacity)
         }
         when (type) {
@@ -263,6 +303,8 @@ private class Desktop : AutoCloseable, PinWindows {
             "toggle" -> disabled(board.count == 0)
             "original" -> disabled(board[id]?.original == null)
             "pixel" -> disabled(board[id]?.contextColor == null)
+            "passthrough" -> disabled(windows[id]?.passthrough == null) or checked(windows[id]?.passthrough == true)
+            "restore-input" -> disabled(windows.values.none { it.passthrough == true })
             "thumbnail" -> checked(board[id]?.thumbnail == true)
             "clear-replay" -> disabled(tools.replay.size == 0)
             "blur" -> checked(preferences.cancelOnBlur)
@@ -287,6 +329,11 @@ private class Desktop : AutoCloseable, PinWindows {
 
     private fun control(id: Int, key: String): Boolean {
         when (key) {
+            "restore-input" -> {
+                // Never short-circuit: all other pins must remain recoverable after a failure.
+                val failures = windows.values.toList().count { it.passthrough == true && !it.restoreInput() }
+                if (failures > 0) pl_report("部分贴图未能恢复鼠标操作，请隐藏全部贴图后重新显示。")
+            }
             "paste-text" -> pl_request_paste(PL_AS_TEXT.toInt())
             "paste-files" -> pl_request_paste(PL_AS_FILES.toInt())
             "paste-html" -> pl_request_paste(PL_AS_HTML.toInt())
@@ -323,9 +370,17 @@ private class Desktop : AutoCloseable, PinWindows {
     override fun open(id: Int, pin: Pin): Boolean {
         val origin = pin.origin
         val mode = if (origin == null) PL_FROM_CLIPBOARD else if (pin.reopening) PL_REOPEN else PL_FROM_SCREEN
-        return pl_present(id, mode.toInt(), origin?.x ?: 0.0, origin?.y ?: 0.0, pin.size.x, pin.size.y, pin.opacity) != 0
+        if (pl_present(id, mode.toInt(), origin?.x ?: 0.0, origin?.y ?: 0.0, pin.size.x, pin.size.y, pin.opacity) == 0)
+            return false
+        pl_window(id)?.let(::bindPin)?.let { windows[id] = PinTool(pin, it) { pl_invalidate(id) } }
+        return true
     }
-    override fun close(id: Int) = pl_close(id)
+    override fun close(id: Int) {
+        val tool = windows.remove(id)
+        pl_release_pointer(id)
+        tool?.close()
+        pl_close(id)
+    }
 
     private fun copyText(value: String): Boolean {
         val ok = pl_copy_text(value) != 0

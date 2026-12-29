@@ -82,7 +82,53 @@ static void pin_inspect(GtkWidget *widget, int id, double x, double y) {
     sendLeaf(PL_POINTER, id, PL_ALT, x, y, gtk_widget_get_allocated_width(widget),
         gtk_widget_get_allocated_height(widget));
 }
+typedef struct { guint32 time; double x, y; gboolean resizing; int cursor; } PinPress;
+
+void *pl_window(int id) { return g_hash_table_lookup(pins, GINT_TO_POINTER(id)); }
+static gboolean end_resize(GtkWidget *widget, int id, gboolean cancel) {
+    PinPress *press = g_object_get_data(G_OBJECT(widget), "pin-press");
+    if (!press || !press->resizing) return FALSE;
+    press->resizing = FALSE;
+    if (gtk_widget_has_grab(widget)) gtk_grab_remove(widget);
+    sendLeaf(cancel ? PL_ABORT_RESIZE : PL_END_RESIZE, id);
+    return TRUE;
+}
+void pl_release_pointer(int id) {
+    GtkWidget *widget = pl_window(id);
+    if (widget) end_resize(widget, id, TRUE);
+}
+static gboolean pin_release(GtkWidget *widget, GdkEventButton *e, gpointer data) {
+    PinPress *press = g_object_get_data(G_OBJECT(widget), "pin-press");
+    if (e->button != 1 || !press->resizing) return FALSE;
+    sendLeaf(PL_RESIZE_DELTA, GPOINTER_TO_INT(data), 0, e->x_root - press->x, e->y_root - press->y);
+    return end_resize(widget, GPOINTER_TO_INT(data), FALSE);
+}
+static gboolean pin_lost(GtkWidget *widget, GdkEvent *e, gpointer data) {
+    (void)e;
+    end_resize(widget, GPOINTER_TO_INT(data), TRUE);
+    g_object_set_data(G_OBJECT(widget), "x-held", NULL);
+    sendLeaf(PL_POINTER, GPOINTER_TO_INT(data));
+    return FALSE;
+}
+static void pin_size(GtkWidget *widget, GtkAllocation *area, gpointer data) {
+    (void)area;
+    sendLeaf(PL_ALLOCATE, GPOINTER_TO_INT(data), .data = widget);
+}
 static gboolean pin_motion(GtkWidget *widget, GdkEventMotion *e, gpointer data) {
+    PinPress *press = g_object_get_data(G_OBJECT(widget), "pin-press");
+    if (press->resizing) {
+        sendLeaf(PL_RESIZE_DELTA, GPOINTER_TO_INT(data), 0, e->x_root - press->x, e->y_root - press->y);
+        return TRUE;
+    }
+    int cursor = sendLeaf(PL_HIT, GPOINTER_TO_INT(data), 0, e->x, e->y, 1);
+    if (press->cursor != cursor) {
+        const char *name = cursor == PL_EW ? "ew-resize" : cursor == PL_NS ? "ns-resize" :
+            cursor == PL_NWSE ? "nwse-resize" : cursor == PL_NESW ? "nesw-resize" : "grab";
+        GdkCursor *shape = gdk_cursor_new_from_name(gtk_widget_get_display(widget), name);
+        gdk_window_set_cursor(gtk_widget_get_window(widget), shape);
+        if (shape) g_object_unref(shape);
+        press->cursor = cursor;
+    }
     if (e->state & GDK_MOD1_MASK) pin_inspect(widget, GPOINTER_TO_INT(data), e->x, e->y);
     return FALSE;
 }
@@ -108,12 +154,22 @@ static gboolean pin_key(GtkWidget *widget, GdkEventKey *e, gpointer data) {
         }
         return TRUE;
     }
-    if (e->type == GDK_KEY_RELEASE) return FALSE;
+    if (e->type == GDK_KEY_RELEASE) {
+        if (gdk_keyval_to_lower(e->keyval) == GDK_KEY_x)
+            g_object_set_data(G_OBJECT(widget), "x-held", NULL);
+        return FALSE;
+    }
     int mods = (e->state & GDK_SHIFT_MASK ? PL_SHIFT : 0) | (e->state & GDK_CONTROL_MASK ? PL_PRIMARY : 0)
         | (e->state & GDK_MOD1_MASK ? PL_ALT : 0);
     const char *key = NULL;
     switch (gdk_keyval_to_lower(e->keyval)) {
-        case GDK_KEY_Escape: key = "escape"; break;
+        case GDK_KEY_Escape:
+            if (end_resize(widget, id, TRUE)) return TRUE;
+            key = "escape"; break;
+        case GDK_KEY_x:
+            if (g_object_get_data(G_OBJECT(widget), "x-held")) return TRUE;
+            g_object_set_data(G_OBJECT(widget), "x-held", GINT_TO_POINTER(1));
+            key = "x"; break;
         case GDK_KEY_w: key = "close"; break;
         case GDK_KEY_c: key = "c"; break;
         case GDK_KEY_1: case GDK_KEY_KP_1: key = "1"; break;
@@ -179,17 +235,12 @@ static void append_choices(GtkWidget *menu, const LeafChoice *choices, int id) {
         g_free(title);
     }
 }
-typedef struct { guint32 time; double x, y; } PinPress;
 static gboolean pin_press(GtkWidget *widget, GdkEventButton *event, gpointer data) {
     if (event->type != GDK_BUTTON_PRESS) return TRUE;
     if (event->button == 1) {
         // Detect the second press before starting another window-manager drag. During a move
         // the manager can ignore our request to keep the pin centred as it changes size.
         PinPress *last = g_object_get_data(G_OBJECT(widget), "pin-press");
-        if (!last) {
-            last = g_new0(PinPress, 1);
-            g_object_set_data_full(G_OBJECT(widget), "pin-press", last, g_free);
-        }
         guint time = 250, distance = 5;
         g_object_get(gtk_widget_get_settings(widget), "gtk-double-click-time", &time,
             "gtk-double-click-distance", &distance, NULL);
@@ -198,13 +249,26 @@ static gboolean pin_press(GtkWidget *widget, GdkEventButton *event, gpointer dat
             last->time = 0;
             leafText(PL_KEY, GPOINTER_TO_INT(data), event->state & GDK_SHIFT_MASK ? "thumbnail" : "close", 0);
         } else {
-            *last = (PinPress){event->time, event->x_root, event->y_root};
+            last->time = event->time;
+            last->x = event->x_root;
+            last->y = event->y_root;
             gtk_window_present_with_time(GTK_WINDOW(widget), event->time);
+            int mode = sendLeaf(PL_BEGIN_RESIZE, GPOINTER_TO_INT(data), 0, event->x, event->y,
+                1, 0, event->button, (int)event->time);
+            if (mode != PL_NO_RESIZE) {
+                last->time = 0;
+                if (mode == PL_HOST_RESIZE) {
+                    last->resizing = TRUE;
+                    gtk_grab_add(widget);
+                }
+                return TRUE;
+            }
             gtk_window_begin_move_drag(GTK_WINDOW(widget), 1, event->x_root, event->y_root, event->time);
         }
     } else if (event->button == 2 && event->type == GDK_BUTTON_PRESS) {
         leafText(PL_KEY, GPOINTER_TO_INT(data), "reset", 0);
     } else if (event->button == 3 && event->type == GDK_BUTTON_PRESS) {
+        if (end_resize(widget, GPOINTER_TO_INT(data), TRUE)) return TRUE;
         GtkWidget *menu = gtk_menu_new();
         sendLeaf(PL_CONTEXT, GPOINTER_TO_INT(data), 0, event->x, event->y, gtk_widget_get_allocated_width(widget),
             gtk_widget_get_allocated_height(widget));
@@ -257,11 +321,16 @@ int pl_present(int id, int mode, double x, double y, double width, double height
         gtk_window_set_skip_taskbar_hint(pin, !wayland);
         gtk_window_set_skip_pager_hint(pin, TRUE);
         gtk_window_set_default_size(pin, w, h);
-        gtk_widget_add_events(window, GDK_BUTTON_PRESS_MASK | GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK |
+        g_object_set_data_full(G_OBJECT(window), "pin-press", g_new0(PinPress, 1), g_free);
+        gtk_widget_set_size_request(window, 24, 24);
+        gtk_widget_add_events(window, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK |
             GDK_POINTER_MOTION_MASK | GDK_LEAVE_NOTIFY_MASK | GDK_FOCUS_CHANGE_MASK);
         g_signal_connect(window, "motion-notify-event", G_CALLBACK(pin_motion), key);
         g_signal_connect(window, "leave-notify-event", G_CALLBACK(pin_leave), key);
-        g_signal_connect(window, "focus-out-event", G_CALLBACK(pin_leave), key);
+        g_signal_connect(window, "focus-out-event", G_CALLBACK(pin_lost), key);
+        g_signal_connect(window, "grab-broken-event", G_CALLBACK(pin_lost), key);
+        g_signal_connect(window, "button-release-event", G_CALLBACK(pin_release), key);
+        g_signal_connect(window, "size-allocate", G_CALLBACK(pin_size), key);
         g_signal_connect(window, "key-release-event", G_CALLBACK(pin_key), key);
         g_signal_connect(window, "draw", G_CALLBACK(pin_draw), key);
         g_signal_connect(window, "delete-event", G_CALLBACK(pin_delete), key);
@@ -769,10 +838,10 @@ static void command(int action, gboolean wait_for_menu) {
         case HELP:
             pl_report(wayland ?
                 "Wayland 由系统门户确认截图。可将 pinleaf --capture 与 pinleaf --paste 绑定到桌面快捷键。\n\n"
-                "拖动框选，回车复制，P 贴图，S 保存，Esc 取消。Shift + S 快存。G 自定义颜色。Alt 放大，C 取色。右键贴图查看更多操作，使用“更多”找回或切换分组。置顶和位置由合成器决定。" :
+                "拖动框选，回车复制，P 贴图，S 保存，Esc 取消。Shift + S 快存。G 自定义颜色。Alt 放大，C 取色。拖边角缩放贴图，X 开启鼠标穿透，使用“更多”取消全部穿透、找回或切换分组。置顶和位置由合成器决定。" :
                 "指针所在屏幕拖动框选，回车或双击复制，P 贴图，S 保存，Esc 取消。\n\n"
                 "R 矩形 · A 箭头 · L 折线 · B 画笔 · T 文字 · M 马赛克 · V 移动。I 调整颜色和粗细，G 自定义颜色，Z/Y 撤销重做，H 收起工具条。\n\n"
-                "拖动贴图移动，滚轮缩放，按住 Shift 滚动调透明度。按 1 / 2 旋转，3 / 4 镜像。Esc 关闭当前贴图，贴图快捷键优先找回。\n\n"
+                "拖动贴图移动，拖边角或滚轮缩放。X 开启鼠标穿透，常驻菜单可取消全部穿透。按住 Shift 滚动调透明度。按 1 / 2 旋转，3 / 4 镜像。Esc 关闭当前贴图，贴图快捷键优先找回。\n\n"
                 "Alt 放大，C 取色。Shift + S 快存到图片文件夹的 Pinleaf 目录。截图回放和重启恢复默认关闭。");
             break;
         case MENU: {

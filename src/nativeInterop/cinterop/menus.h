@@ -30,6 +30,7 @@ static const LeafChoice pinChoices[] = {
     LEAF_DIV, LEAF_SUB("旋转、镜像与缩放", transformChoices),
     LEAF_ACTION("原始大小与不透明度    0", "reset"), LEAF_ACTION("缩略图    Shift + 双击", "thumbnail"),
     LEAF_ACTION("复制此处色值    Alt + C", "pixel"), LEAF_DIV,
+    LEAF_ACTION("鼠标穿透    X", "passthrough"),
     LEAF_SUB("移到分组", moveChoices), LEAF_ACTION("隐藏所有贴图", "toggle"),
     LEAF_DIV, LEAF_ACTION("关闭贴图    Esc", "close"), LEAF_ACTION("永久移除    Shift + Esc", "destroy"), LEAF_END
 };
@@ -63,6 +64,7 @@ static const LeafChoice pasteChoices[] = {
 static const LeafChoice boardChoices[] = {
     LEAF_SUB("按格式贴图", pasteChoices),
     LEAF_ACTION("找回刚关闭的贴图", "restore"), LEAF_ACTION("隐藏所有贴图", "toggle"),
+    LEAF_ACTION("取消全部鼠标穿透", "restore-input"),
     LEAF_SUB("贴图分组", groupChoices), LEAF_SUB("选项", settingChoices), LEAF_END
 };
 static int leafText(int type, int id, const char *key, int flags) {

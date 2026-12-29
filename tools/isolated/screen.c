@@ -27,10 +27,46 @@ static gboolean paint(GtkWidget *widget, cairo_t *cr, gpointer user) {
     cairo_paint(cr);
     return TRUE;
 }
+static gboolean clicked(GtkWidget *widget, GdkEventButton *e, gpointer path) {
+    (void)widget;
+    if (e->button == 1 && g_file_set_contents(path, "clicked", -1, NULL)) gtk_main_quit();
+    return TRUE;
+}
+
+// Locate the upper edge of the synthetic sunset card inside the nested compositor.
+// No assumptions about Weston's random placement or global coordinates in the client.
+static int locate(GdkPixbuf *snapshot) {
+    int channels = gdk_pixbuf_get_n_channels(snapshot);
+    for (int y = 0; y < gdk_pixbuf_get_height(snapshot); y++) {
+        const guchar *p = gdk_pixbuf_get_pixels(snapshot) + y * gdk_pixbuf_get_rowstride(snapshot);
+        int n = 0;
+        for (int x = 0; x < gdk_pixbuf_get_width(snapshot); x++, p += channels) {
+            if (p[0] > 245 && p[1] > 145 && p[2] < 207 && p[0] > p[1]+15) n++;
+            else {
+                if (n >= 360) { g_print("%d %d %d\n", x - n, y, n); return 0; }
+                n = 0;
+            }
+        }
+    }
+    return 11;
+}
 int main(int argc, char **argv) {
     if (argc != 3 || g_strcmp0(getenv("PINLEAF_XVFB"), getenv("DISPLAY")) ||
         !getenv("PINLEAF_XVFB") || !g_file_test("/host/debian.tar", G_FILE_TEST_EXISTS)) return 8;
     gtk_init(&argc, &argv);
+    if (!strcmp(argv[1], "underlay")) {
+        if (g_strcmp0(gdk_display_get_name(gdk_display_get_default()), "pinleaf-wayland") ||
+            !g_file_test("/host/pinleaf-isolated", G_FILE_TEST_IS_REGULAR)) return 9;
+        GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+        gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
+        gtk_widget_add_events(window, GDK_BUTTON_PRESS_MASK);
+        g_signal_connect(window, "button-press-event", G_CALLBACK(clicked), argv[2]);
+        gtk_window_maximize(GTK_WINDOW(window));
+        gtk_widget_show_all(window);
+        alarm(45);
+        gtk_main();
+        return 0;
+    }
     if (!strcmp(argv[1], "receive")) {
         if (g_strcmp0(g_getenv("WAYLAND_DISPLAY"), "pinleaf-wayland") ||
             g_strcmp0(gdk_display_get_name(gdk_display_get_default()), "pinleaf-wayland") ||
@@ -60,5 +96,6 @@ int main(int argc, char **argv) {
     GdkWindow *root = gdk_get_default_root_window();
     GdkPixbuf *snapshot = gdk_pixbuf_get_from_window(root, 0, 0, gdk_window_get_width(root), gdk_window_get_height(root));
     if (!snapshot) return 3;
+    if (!strcmp(argv[1], "locate")) return locate(snapshot);
     return gdk_pixbuf_save(snapshot, argv[2], "png", NULL, NULL) ? 0 : 4;
 }

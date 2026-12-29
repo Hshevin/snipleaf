@@ -78,6 +78,9 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, id target, SEL action
 @interface LeafView : NSView <NSWindowDelegate>
 @property int number;
 @property CGFloat wheel;
+@property BOOL resizing;
+@property NSPoint pressScreen;
+- (void)finishResize:(BOOL)cancel;
 @property NSTrackingArea *tracking;
 @end
 
@@ -140,13 +143,31 @@ static void appendChoices(NSMenu *menu, const LeafChoice *choices, int number) {
 }
 
 
-- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor]; }
+- (void)updatePinCursor:(NSEvent *)event {
+    if (_resizing || app.testing) return;
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    int hit = sendLeaf(PL_HIT, _number, 0, p.x, p.y, 1);
+    NSCursor *cursor = NSCursor.openHandCursor;
+    if (@available(macOS 15.0, *)) {
+        if (hit) {
+            NSCursorFrameResizePosition position = hit == PL_EW ? NSCursorFrameResizePositionLeft :
+                hit == PL_NS ? NSCursorFrameResizePositionTop :
+                hit == PL_NWSE ? NSCursorFrameResizePositionTopLeft : NSCursorFrameResizePositionTopRight;
+            cursor = [NSCursor frameResizeCursorFromPosition:position inDirections:NSCursorFrameResizeDirectionsAll];
+        }
+    } else if (hit) {
+        cursor = hit == PL_NS ? NSCursor.resizeUpDownCursor :
+            hit == PL_EW ? NSCursor.resizeLeftRightCursor : NSCursor.crosshairCursor;
+    }
+    [cursor set];
+}
+- (void)cursorUpdate:(NSEvent *)event { [self updatePinCursor:event]; }
 
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     if (_tracking) [self removeTrackingArea:_tracking];
     _tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect
-        options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow |
+        options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingCursorUpdate | NSTrackingActiveAlways |
             NSTrackingInVisibleRect owner:self userInfo:nil];
     [self addTrackingArea:_tracking];
 }
@@ -156,11 +177,15 @@ static void appendChoices(NSMenu *menu, const LeafChoice *choices, int number) {
 }
 
 - (void)mouseMoved:(NSEvent *)event {
-    if (modifiers(event) & PL_ALT) [self inspect:[self convertPoint:event.locationInWindow fromView:nil] flags:PL_ALT];
+    [self updatePinCursor:event];
+    if (self.window.keyWindow && (modifiers(event) & PL_ALT)) [self inspect:[self convertPoint:event.locationInWindow fromView:nil] flags:PL_ALT];
 }
 - (void)mouseEntered:(NSEvent *)event { [self mouseMoved:event]; }
 - (void)mouseExited:(NSEvent *)event { [self inspect:NSZeroPoint flags:0]; }
-- (void)windowDidResignKey:(NSNotification *)notification { [self inspect:NSZeroPoint flags:0]; }
+- (void)windowDidResignKey:(NSNotification *)notification {
+    [self finishResize:YES];
+    [self inspect:NSZeroPoint flags:0];
+}
 - (void)flagsChanged:(NSEvent *)event {
     int flags = modifiers(event);
     if (event.keyCode == kVK_Option || event.keyCode == kVK_RightOption)
@@ -170,15 +195,38 @@ static void appendChoices(NSMenu *menu, const LeafChoice *choices, int number) {
 }
 
 - (void)mouseDown:(NSEvent *)event {
-    [self.window makeKeyAndOrderFront:nil];
-    if (event.clickCount >= 2) leafText(PL_KEY, _number, modifiers(event) & PL_SHIFT ? "thumbnail" : "close", 0);
-    else [self.window performWindowDragWithEvent:event];
+    if (!app.testing) [self.window makeKeyAndOrderFront:nil];
+    if (event.clickCount >= 2) {
+        leafText(PL_KEY, _number, modifiers(event) & PL_SHIFT ? "thumbnail" : "close", 0);
+        return;
+    }
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    _pressScreen = [self.window convertPointToScreen:event.locationInWindow];
+    _resizing = sendLeaf(PL_BEGIN_RESIZE, _number, 0, p.x, p.y, 1, 0, 1) == PL_HOST_RESIZE;
+    if (!_resizing && !app.testing) [self.window performWindowDragWithEvent:event];
+}
+- (void)mouseDragged:(NSEvent *)event {
+    if (!_resizing) return;
+    NSPoint at = [self.window convertPointToScreen:event.locationInWindow];
+    sendLeaf(PL_RESIZE_DELTA, _number, 0, at.x - _pressScreen.x, _pressScreen.y - at.y);
+}
+- (void)mouseUp:(NSEvent *)event {
+    if (!_resizing) return;
+    [self mouseDragged:event];
+    [self finishResize:NO];
+    [self updatePinCursor:event];
+}
+- (void)finishResize:(BOOL)cancel {
+    if (!_resizing) return;
+    _resizing = NO;
+    sendLeaf(cancel ? PL_ABORT_RESIZE : PL_END_RESIZE, _number);
 }
 - (void)otherMouseDown:(NSEvent *)event {
     if (event.buttonNumber == 2) leafText(PL_KEY, _number, "reset", 0);
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
+    if (_resizing) { [self finishResize:YES]; return; }
     [self.window makeKeyAndOrderFront:nil];
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Pinleaf"];
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
@@ -201,6 +249,8 @@ static void appendChoices(NSMenu *menu, const LeafChoice *choices, int number) {
 
 - (void)keyDown:(NSEvent *)event {
     NSString *key = keyName(event);
+    if (event.isARepeat && [key isEqual:@"x"]) return;
+    if (_resizing && [key isEqual:@"escape"]) { [self finishResize:YES]; return; }
     if (key.length) sendLeaf(PL_KEY, _number, modifiers(event), .text = key.UTF8String);
 }
 
@@ -246,6 +296,11 @@ static LeafPanel *makePanel(int number, NSRect frame) {
     [panel setFrame:frame display:NO];
     app.windows[@(number)] = panel;
     return panel;
+}
+
+void *pl_window(int id) { return (__bridge void *)app.windows[@(id)]; }
+void pl_release_pointer(int id) {
+    [(LeafView *)app.windows[@(id)].contentView finishResize:YES];
 }
 
 void pl_close(int id) {
@@ -599,7 +654,7 @@ static OSStatus hotkey(EventHandlerCallRef next, EventRef event, void *unused) {
         else if (tag == 3) sendLeaf(PL_CLOSE_PINS, 0);
         else pl_report("在指针所在的屏幕拖动框选。回车或双击复制，P 贴图，S 保存，Esc 取消。\n\n"
             "V 移动 · R 矩形 · A 箭头 · B 画笔 · T 文字 · M 马赛克。I 调整颜色和粗细，G 自定义颜色，⌘Z 撤销，⇧⌘Z 重做。方向键微调，H 收起工具条。\n\n"
-            "拖动贴图移动，滚轮缩放，按住 ⇧ 滚动调透明度。按 1 / 2 旋转，3 / 4 镜像。Esc 关闭当前贴图，贴图快捷键优先找回。\n\n"
+            "拖动贴图移动，拖边角或滚轮缩放。X 开启鼠标穿透，常驻菜单可取消全部穿透。按住 ⇧ 滚动调透明度。按 1 / 2 旋转，3 / 4 镜像。Esc 关闭当前贴图，贴图快捷键优先找回。\n\n"
             "L 画折线，右键结束，Alt 放大，C 取色。Shift + S 快捷保存到图片目录。截图回放和重启恢复默认关闭。");
     });
 }

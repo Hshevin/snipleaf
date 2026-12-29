@@ -54,6 +54,22 @@ def editor(prefix, card, reference):
     print(f"{prefix}: all {full.width * full.height} desktop pixels, {ink} blue ink and {cells} mosaic changes")
 
 
+def pin_edges(prefix, card):
+    reference = card.crop((240, 160, 640, 400))
+    exported = pixels(prefix + "-edge-copy")
+    check(exported.size == reference.size and exported.tobytes() == reference.tobytes(),
+          f"Drag changed original pixels on {prefix}")
+    shown = pixels(prefix + "-edge").crop((240, 160, 740, 460))
+    for x, y in [(30, 30), (100, 125), (220, 170), (475, 275)]:
+        source = reference.getpixel((int(x * .8), int(y * .8)))
+        actual = shown.getpixel((x, y))
+        check(max(abs(a - b) for a, b in zip(source, actual)) <= 2, f"Resize preview: {prefix} {x},{y}")
+    scaled = pixels(("wine" if prefix == "wine" else "x11") + "-2x-resized-copy")
+    check(scaled.tobytes() == card.crop((256, 102, 1008, 620)).tobytes(),
+          f"Scaled drag changed pixels on {prefix}")
+    print(f"{prefix}: original 400x240 and 752x518 exports retained after native resize")
+
+
 def upgrade(prefix, card):
     bounds = (160, 110, 780, 610)
     before = card.crop(bounds)
@@ -167,6 +183,7 @@ def main():
     for platform in ("gtk", "wine"):
         features(platform, card)
         upgrade(platform, card)
+        pin_edges(platform, card)
     wayland(card)
     offset_display()
     scaled_pin("gtk", "x11")
