@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import os
 import plistlib
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -80,6 +81,28 @@ def check_archives(targets):
         print(f"Verified {name}  {hexdigest}")
 
 
+def hidden_mac(args, out, env):
+    # The optional app picker must never be required by embedded consumers. Compile it and
+    # the actual region host in a private test tree so a failed run cannot taint normal builds.
+    with tempfile.TemporaryDirectory(dir=ROOT / "tmp", prefix="appkit-") as temp:
+        project = Path(temp) / "core"
+        shutil.copytree(ROOT / "core/src", project / "src")
+        for build_file in ("settings.gradle.kts", "build.gradle.kts"):
+            shutil.copyfile(ROOT / "core" / build_file, project / build_file)
+        tests = project / "src/hiddenMacTest/kotlin/pinleaf"
+        shutil.copytree(ROOT / "src/hiddenMacTest/kotlin/pinleaf", tests)
+        shutil.copyfile(ROOT / "src/commonMain/kotlin/pinleaf/InkPanel.kt", tests / "InkPanel.kt")
+        gradle(args, "-p", str(project), f"-PmarkiSource={MARKI}", "-PverifyHiddenMac=true",
+               "linkDebugTestMacosArm64")
+        for name in ("appkit-confirmed", "appkit-ink"):
+            (out / (name + ".png")).unlink(missing_ok=True)
+        test = project / "build/bin/macosArm64/debugTest/test.kexe"
+        subprocess.run([test, "--ktest_filter=io.github.hshevin.pinleaf.HiddenOverlayTest.*:pinleaf.InkOverlayTest.*"],
+                       env=env, cwd=ROOT, check=True)
+        for name in ("appkit-confirmed", "appkit-ink"):
+            require((out / (name + ".png")).exists(), f"Missing AppKit result: {name}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     options(parser)
@@ -106,15 +129,7 @@ def main():
         gradle(args, "-p", "examples/consumer", f"-PmarkiSource={MARKI}",
                *["linkDebugExecutable" + suffix(t) for t in targets])
         if host == "macos":
-            # This isolated test build refuses all system capture and keeps its panels offscreen.
-            gradle(args, "-p", "core", f"-PmarkiSource={MARKI}", "-PverifyHiddenMac=true",
-                   "linkDebugTestMacosArm64")
-            (out / "appkit-confirmed.png").unlink(missing_ok=True)
-            subprocess.run([binary(host, test=True, core=True), "--ktest_filter=io.github.hshevin.pinleaf.HiddenOverlayTest.*"],
-                           env=env, cwd=ROOT, check=True)
-            require((out / "appkit-confirmed.png").exists(), "AppKit integration test did not run")
-            # Restore the normal library for subsequent manual test runs.
-            gradle(args, ":core:linkDebugTestMacosArm64")
+            hidden_mac(args, out, env)
     if args.archives or args.archives_only:
         check_archives(targets)
 

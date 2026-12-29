@@ -322,10 +322,27 @@ int pl_present(int id, int mode, double x, double y, double width, double height
         pins = pin;
         count++;
     }
-    SetLayeredWindowAttributes(pin->window, 0, (BYTE)lround(opacity * 255), LWA_ALPHA);
-    SetWindowPos(pin->window, HWND_TOPMOST, left, top, w, h, SWP_SHOWWINDOW | (mode == PL_ADJUST ? SWP_NOACTIVATE : 0));
-    if (mode != PL_ADJUST) { SetForegroundWindow(pin->window); SetFocus(pin->window); }
-    InvalidateRect(pin->window, nullptr, FALSE);
+    const bool opening = mode != PL_ADJUST;
+    const BYTE alpha = (BYTE)lround(opacity * 255);
+    HWND hwnd = pin->window;
+    // Do not expose a white backing store while the first software target is being created.
+    // Keep resize/zoom invalidation asynchronous so consecutive wheel ticks still coalesce.
+    if (!SetLayeredWindowAttributes(hwnd, 0, opening ? 0 : alpha, LWA_ALPHA) ||
+        !SetWindowPos(hwnd, HWND_TOPMOST, left, top, w, h, SWP_SHOWWINDOW | (opening ? 0 : SWP_NOACTIVATE))) {
+        if (opening) pl_close(id);
+        return 0;
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+    if (opening) {
+        UpdateWindow(hwnd);
+        if (pin->retry) UpdateWindow(hwnd);
+        if (!pin->target || pin->retry || !SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA)) {
+            pl_close(id);
+            return 0;
+        }
+        SetForegroundWindow(hwnd);
+        SetFocus(hwnd);
+    }
     return 1;
 }
 

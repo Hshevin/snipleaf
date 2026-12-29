@@ -58,8 +58,9 @@ def upgrade(prefix, card):
     bounds = (160, 110, 780, 610)
     before = card.crop(bounds)
     result = pixels(prefix + "-ink")
-    visible = pixels(prefix + "-ink-pin").crop(bounds)
-    check(result.size == (620, 500) and result.tobytes() == visible.tobytes(), f"Custom pin display: {prefix}")
+    for phase in ("ink-pin", "ink-settled"):
+        visible = pixels(f"{prefix}-{phase}").crop(bounds)
+        check(result.size == (620, 500) and result.tobytes() == visible.tobytes(), f"Custom pin display: {prefix} {phase}")
     count = 0
     for i, (a, b) in enumerate(zip(before.get_flattened_data(), result.get_flattened_data())):
         if a == b:
@@ -74,7 +75,7 @@ def upgrade(prefix, card):
     check(count >= 2000, f"Missing custom rectangle: {prefix}")
     check(pixels(prefix + "-ink-undo").getpixel((320, 311))[:3] == (255, 84, 86),
           f"Undo failed to restore coral: {prefix}")
-    for kind, rows in ([("text", 2), ("html", 1), ("files", 2)] if prefix == "gtk" else [("text", 2)]):
+    for kind, rows in (("text", 2), ("html", 1), ("files", 2)):
         note = pixels(prefix + "-" + kind)
         check(note.height == 116 + 52 * rows and note.width >= 360, f"Bad card size: {prefix} {kind}")
         for row in range(rows):

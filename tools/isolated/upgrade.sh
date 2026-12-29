@@ -33,6 +33,7 @@ upgrade() {
     shot "$1-ink-pin"
     keys ctrl+c
     inspect_clipboard "$1" ink
+    shot "$1-ink-settled"
     keys shift+Escape
     printf 'Pinleaf  /  03\n静候山间最后一束光。' > note
     xclip -selection clipboard -t UTF8_STRING -i < note
@@ -75,6 +76,15 @@ sleep .5
 wine ./pinleaf.exe --capture >/host/evidence/upgrade-wine.log 2>&1 &
 pid=$!
 upgrade wine
+for type in html files; do
+    PINLEAF_CARD_TEST="$type" wine /host/clipboard.exe
+    keys ctrl+alt+v
+    window 'Pinleaf .*贴图'
+    shot "wine-$type-pin"
+    keys ctrl+c
+    inspect_clipboard wine "$type"
+    keys shift+Escape
+done
 xdotool mousemove 200 100
 wine ./pinleaf.exe
 sleep .75

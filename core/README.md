@@ -64,7 +64,7 @@ Apple Silicon 环境可在仓库根目录设置好 `LINUX_SYSROOT` 后运行 `sh
 
 [独立示例](../examples/consumer/) 只引用 Core。在隔离图形桌面中以 `--synthetic --twice` 启动，先在 1280 × 800 的合成图上从 (160, 96) 拖到 (1040, 624)，按 A 拖箭头、T 单击输入，回车两次，然后在第二次会话按 Esc。按等比缩放后的内容矩形换算位置，需加上左右或上下留白。可加 `--output=/path/to/test.png` 检查结果。仅示例在明确传入该参数且为合成模式时写文件。加 `--cancel` 可验证发起后立即取消。不加参数时点击“测试图”或由用户主动点击“区域截图”。
 
-在 Apple Silicon 上运行根目录的 `python3 -B tools/check.py` 会额外执行一轮 `-p core -PverifyHiddenMac=true` 隐藏面板测试，随后还原常规构建。这个选项仅在独立构建 Core 时生效。测试使用合成 RasterImage、内存 CGImage 和拒绝结果，禁用系统截图和前台显示。正常宿主、独立示例和正式应用均使用常规构建。
+在 Apple Silicon 上运行根目录的 `python3 -B tools/check.py` 会在本项目独立临时目录里执行一轮 `-PverifyHiddenMac=true` 隐藏面板测试，将独立应用的调色面板仅加入测试副本。正常 Core 的构建目录不受此测试开关影响。这个选项仅在独立构建 Core 时生效。测试使用合成 RasterImage、内存 CGImage 和拒绝结果，禁用系统截图和前台显示。正常宿主、独立示例和正式应用均使用常规构建。
 
 ## 平台范围
 
