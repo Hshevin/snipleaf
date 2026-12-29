@@ -19,7 +19,9 @@ mkdir "$copy/marki-$rev"
 git -C ".deps/marki-$rev" archive "$rev" | tar -x -C "$copy/marki-$rev"
 test ! -e "$copy/src" && test ! -e "$copy/dist" && test ! -e "$copy/settings.gradle.kts"
 cd "$copy"
-./gradlew --offline --no-build-cache --max-workers=2 --console=plain -p examples/consumer \
+# -p makes the consumer the Gradle root. Carry the project heap limit into that disposable build.
+cp gradle.properties examples/consumer/gradle.properties
+./gradlew --offline --no-build-cache --max-workers=1 --console=plain -p examples/consumer \
     "-PmarkiSource=$copy/marki-$rev" "-PlinuxSysroot=$sdk" \
     linkDebugExecutableMacosArm64 linkDebugExecutableLinuxX64 linkDebugExecutableMingwX64
 bin=examples/consumer/build/bin

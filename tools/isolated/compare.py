@@ -65,8 +65,21 @@ def pin_edges(prefix, card):
         actual = shown.getpixel((x, y))
         check(max(abs(a - b) for a, b in zip(source, actual)) <= 2, f"Resize preview: {prefix} {x},{y}")
     scaled = pixels(("wine" if prefix == "wine" else "x11") + "-2x-resized-copy")
-    check(scaled.tobytes() == card.crop((256, 102, 1008, 620)).tobytes(),
+    check(scaled.size == (752, 518) and scaled.tobytes() == card.crop((256, 102, 1008, 620)).tobytes(),
           f"Scaled drag changed pixels on {prefix}")
+    geometry = (EVIDENCE / f"{prefix}-through-geometry.txt").read_text()
+    pos = re.search(r"Position: (\d+),(\d+)", geometry)
+    check(pos and "Geometry: 400x240" in geometry, f"Missing second pin size: {prefix}")
+    x, y = map(int, pos.groups())
+    frame = (x, y, x + 400, y + 240)
+    hint = pixels(prefix + "-through-hint").crop(frame)
+    clean = pixels(prefix + "-through-clean").crop(frame)
+    check(clean.tobytes() == reference.tobytes(), f"Reminder left pixels behind on {prefix}")
+    check(hint.crop((0, 0, 400, 200)).tobytes() == clean.crop((0, 0, 400, 200)).tobytes(),
+          f"Reminder obscures content above the bottom strip on {prefix}")
+    changed = sum(a != b for a, b in zip(hint.get_flattened_data(), clean.get_flattened_data()))
+    check(4000 <= changed <= 6000, f"Missing or oversized reminder on {prefix}: {changed}")
+    print(f"{prefix}: reminder cleared, all 96,000 original pixels visible before click-through")
     print(f"{prefix}: original 400x240 and 752x518 exports retained after native resize")
 
 

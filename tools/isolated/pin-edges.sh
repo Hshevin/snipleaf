@@ -41,8 +41,12 @@ test_pins() {
     window 'Pinleaf .*贴图 2'
     second=$target
     xdotool getwindowgeometry "$second" >original
+    cp original "/host/evidence/$prefix-through-geometry.txt"
     keys x
     shot "$prefix-through-hint"
+    # The timed reminder must leave a clean, still click-through pin.
+    sleep 1.65
+    shot "$prefix-through-clean"
     # The lower pin must receive the real press even where both windows overlap.
     drag 550 380 510 360
     bounds "$first" 100,110 600x360
