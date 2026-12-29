@@ -72,6 +72,14 @@ uv run --offline --no-project --with 'pillow>=12.1' python -B tools/isolated/com
 | Pinleaf-0.3.0-windows-x64.zip | `784e6e8becfa78906a81c08ccda1ea1408ca000c5306db019b1f817a94c8e8de` |
 | Pinleaf-0.3.0-linux-x64.tar.gz | `f77f2ec31908072d9b96b99fef1af77cb6daa21484a68a8a8f1f2d6aa23dd0b5` |
 
+## macOS 开发签名版
+
+在同一台 Apple Silicon Mac 上，使用 Xcode 工具链和钥匙串中已有的 Apple Development 证书单独打包到 `dist/development/Pinleaf.app`。从两张同名、同团队证书中选取有效期更长者。签名检查核对 Apple 证书链、开发身份、团队标识和应用标识。没有将个人证书信息写入项目配置。
+
+两个资源内容不同的 Pinleaf 0.3.0 副本签名后具有不同的 CDHash。两者的指定要求（designated requirement）一致，并且相互通过对方的要求校验。旧临时签名版不匹配该要求。另测了同名证书选择、无效指纹拒绝、解压后的严格验签、启动参数 `--help` 和原成品 150 个文件的完整性。未调用实际取屏或验证系统授权迁移。
+
+`Pinleaf-0.3.0-macos-arm64-development.zip` 的 SHA-256 为 `bd97591be4af06efb1479254982a889ee707706ccf9743546a67a335ba839a0f`。复验命令见[开发签名说明](README.md#用-xcode-的开发证书签名)。
+
 ## 尚未验证
 
 macOS 的真实屏幕录制授权、升级后授权是否沿用、可见菜单栏、全局热键、系统保存对话框和个人桌面取屏均未进行实机交互。权限提示提供当前版本、访达定位和重试入口。Windows 未使用实体机或原生登录桌面。Wayland 仅使用嵌套合成器和测试门户，发行版门户授权、真实混合 DPI 多屏、HDR 和不同输入法仍需在相应环境确认。鼠标穿透和拖边缩放尚未接入。

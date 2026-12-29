@@ -11,7 +11,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from native import MARKI, REVISION, ROOT, TARGETS, VERSION, binary, current, gradle, options, suffix
+from apple_signing import verify_development
+from native import MARKI, REVISION, ROOT, TARGETS, VERSION, archive_name, binary, current, gradle, options, package_doc, suffix
 
 
 def require(value, message):
@@ -19,13 +20,13 @@ def require(value, message):
         raise SystemExit(message)
 
 
-def check_archives(targets):
-    dist = ROOT / "dist" / VERSION
+def check_archives(targets, development=False):
+    dist = ROOT / "dist" / ("development" if development else VERSION)
     for target in targets:
         label = TARGETS[target][1]
-        name = f"Pinleaf-{VERSION}-{label}" + (".tar.gz" if target == "linux" else ".zip")
-        unsigned = dist / name
-        hexdigest = hashlib.sha256(unsigned.read_bytes()).hexdigest()
+        name = archive_name(target, development)
+        archive_path = dist / name
+        hexdigest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
         require((dist / (name + ".sha256")).read_text().strip() == f"{hexdigest}  {name}", f"Bad digest {name}")
         apple = target == "macos"
         folder = dist / ("Pinleaf.app" if apple else "Pinleaf-" + label)
@@ -33,7 +34,7 @@ def check_archives(targets):
         expected = {(folder.name if apple else "Pinleaf") + "/" + f.relative_to(folder).as_posix(): f.read_bytes()
                     for f in folder.rglob("*") if f.is_file() and f.name != ".DS_Store"}
         if target == "linux":
-            with tarfile.open(unsigned) as archive:
+            with tarfile.open(archive_path) as archive:
                 found = {member.name: archive.extractfile(member).read() for member in archive if member.isfile()}
                 require(all(not (m.uid or m.gid or m.uname or m.gname) for m in archive.getmembers()),
                         "Local account data in tar header")
@@ -41,7 +42,7 @@ def check_archives(targets):
                 exe = found["Pinleaf/pinleaf"]
                 require(exe[:5] == b"\x7fELF\x02" and exe[18:20] == b"\x3e\0", "Missing x86-64 ELF")
         else:
-            with zipfile.ZipFile(unsigned) as archive:
+            with zipfile.ZipFile(archive_path) as archive:
                 require(archive.testzip() is None, f"Corrupt ZIP {name}")
                 found = {item.filename: archive.read(item) for item in archive.infolist() if not item.is_dir()}
             if target == "windows":
@@ -63,9 +64,12 @@ def check_archives(targets):
                 if current() == "macos":
                     (ROOT / "tmp").mkdir(exist_ok=True)
                     with tempfile.TemporaryDirectory(dir=ROOT / "tmp") as unpacked:
-                        subprocess.run(["ditto", "-x", "-k", unsigned, unpacked], check=True)
+                        subprocess.run(["ditto", "-x", "-k", archive_path, unpacked], check=True)
                         bundle = Path(unpacked) / "Pinleaf.app"
-                        subprocess.run(["codesign", "--verify", "--deep", "--strict", bundle], check=True)
+                        if development:
+                            verify_development(bundle)
+                        else:
+                            subprocess.run(["codesign", "--verify", "--deep", "--strict", bundle], check=True)
                         # This entry returns before any AppKit, hotkey or clipboard setup.
                         subprocess.run([bundle / "Contents/MacOS/Pinleaf", "--help"], check=True)
         require(all(os.fsencode(path) not in exe for path in {str(ROOT), ROOT.as_posix()}),
@@ -73,7 +77,7 @@ def check_archives(targets):
         require(expected == found, f"Package differs from staged tree {name}")
         require((contents / "licenses/marki.lock").read_text().strip() == REVISION, "Wrong MarkI lock")
         for doc in ("QUICKSTART.md", "THIRD_PARTY.md"):
-            require((contents / doc).read_bytes() == (ROOT / doc).read_bytes(), f"Outdated {doc}")
+            require((contents / doc).read_bytes() == package_doc(doc, development), f"Outdated {doc}")
         for upstream in ("LICENSE", "LICENSE-XNotes", "licenses/Rhenium-Desktop"):
             require((contents / "licenses" / f"MarkI-{Path(upstream).name}.txt").read_bytes() ==
                     (MARKI / upstream).read_bytes(), "MarkI notice differs")
@@ -109,8 +113,11 @@ def main():
     parser.add_argument("--all", action="store_true", help="Also link (but do not run) the two cross targets")
     parser.add_argument("--archives", action="store_true", help="Verify existing dist/ archives")
     parser.add_argument("--archives-only", action="store_true", help="Skip compilation, verify archives only")
+    parser.add_argument("--apple-development", action="store_true", help="Check the Xcode-signed macOS app")
     args = parser.parse_args()
     host = current()
+    if args.apple_development and (host != "macos" or args.all or not (args.archives or args.archives_only)):
+        parser.error("Use --apple-development on macOS with --archives or --archives-only, without --all")
     targets = list(TARGETS) if args.all else [host]
     if not args.archives_only:
         if args.all and host != "linux" and not args.linux_sysroot:
@@ -131,7 +138,7 @@ def main():
         if host == "macos":
             hidden_mac(args, out, env)
     if args.archives or args.archives_only:
-        check_archives(targets)
+        check_archives(targets, args.apple_development)
 
 
 if __name__ == "__main__":

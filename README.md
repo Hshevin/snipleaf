@@ -21,16 +21,17 @@
 
 | 平台 | 本地成品 | 区域截图 | 贴图或找回 |
 | --- | --- | --- | --- |
-| Apple Silicon，macOS 14+ | `dist/0.3.0/Pinleaf.app` | ⌃⌥A | ⌃⌥V |
+| Apple Silicon，macOS 14+，开发签名版 | `dist/development/Pinleaf.app` | ⌃⌥A | ⌃⌥V |
+| Apple Silicon，macOS 14+，临时签名版 | `dist/0.3.0/Pinleaf.app` | ⌃⌥A | ⌃⌥V |
 | Windows x64 | `dist/0.3.0/Pinleaf-windows-x64/Pinleaf.exe` | Ctrl+Alt+A | Ctrl+Alt+V |
 | Linux x64，X11 | `dist/0.3.0/Pinleaf-linux-x64/pinleaf` | Ctrl+Alt+A | Ctrl+Alt+V |
 | Linux x64，Wayland 或 XWayland | 同上 | 小入口或 `--capture` | 小入口或 `--paste` |
 
-- 本地成品和归档按版本放在 `dist/0.3.0/`。旧版保留在原位。升级前先从菜单退出已有程序，避免快捷键或单实例转发仍指向旧版。
+- 标准成品和归档按版本放在 `dist/0.3.0/`。旧版保留在原位。升级前先从菜单退出已有程序，避免快捷键或单实例转发仍指向旧版。
 - 首次运行请看取景框叶片图标。左键截图，中键从剪贴板贴图，右键打开菜单。贴图快捷键会优先找回刚关闭的贴图。快捷键冲突时程序会尝试备用组合，菜单显示实际按键。可换到其他预设或停用全局快捷键。没有传统托盘的 Linux 桌面使用紧凑的三按钮入口。
 - macOS 首次主动截图会申请系统录屏权限。没有权限时可以继续用剪贴板贴图。Wayland 需要[系统截图门户](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html)及对应后端。置顶、定位和透明度受窗口管理器或合成器支持程度限制。
 - 可执行程序支持 `--capture`、`--paste` 和 `--help`。Linux 和 Windows 在可识别常驻实例时将前两种请求交给已有进程。Linux 随包的 desktop 文件供可选的桌面集成，假定 pinleaf 已在 PATH 中。解压直接运行二进制即可。
-- 仅供本地开发使用。没有系统安装步骤，不开机自启。截图回放与下次启动恢复打开的贴图都默认关闭。Windows 包未签名，macOS 包为本地临时签名、未经公证。
+- 仅供本地开发使用。没有系统安装步骤，不开机自启。截图回放与下次启动恢复打开的贴图都默认关闭。Windows 包未签名，macOS 的开发签名版和临时签名版均未经公证。
 
 ## 从截图到贴图
 
@@ -71,6 +72,19 @@ python3 -B tools/check.py --archives-only
 ```
 
 Linux 或 Windows 本机使用对应任务，Windows 使用 `gradlew.bat` 与 `python`。运行 `tools/package.py` 不带平台名会选择当前宿主，生成优化版、图标、许可文件、归档和校验和。
+
+### 用 Xcode 的开发证书签名
+
+在本机日常使用时，先退出旧版，再打开 `dist/development/Pinleaf.app`。这个位置在更新版本时保持不变。切换签名后，系统可能要求重新授权截屏。授权是否沿用由 macOS 决定。
+
+```sh
+python3 -B tools/package.py macos --apple-development
+python3 -B tools/check.py --archives-only --apple-development
+```
+
+脚本通过 `xcrun codesign` 使用钥匙串中已有的 Apple Development 身份，保留应用标识。第一次构建如有多张有效证书，用 `security find-identity -v -p codesigning` 选择，并在 `--apple-development` 后加完整的 40 位证书指纹。以后自动匹配已签名副本所用的证书。找不到有效匹配时停止并保留旧副本，不会自动换证或退回临时签名。主动换证前，先将旧开发版移到别处。
+
+开发签名包包含开发者证书的公开身份信息，仅供本机开发使用。打包不导出私钥、不配置开发者账号、不上传公证。原有标准打包命令继续使用临时签名，输出到独立的版本目录。
 
 ### 在 Apple Silicon 上一次构建三端
 

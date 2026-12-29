@@ -1,0 +1,44 @@
+"""Local Apple Development signing. Never create a key, change ACLs or enroll an account."""
+import re
+import subprocess
+
+APP_ID = "io.github.hshevin.pinleaf"
+
+
+def matches(bundle, fingerprint):
+    # Match the exact certificate, even if several Xcode identities have the same common name.
+    requirement = f'identifier "{APP_ID}" and anchor apple generic and certificate leaf = H"{fingerprint}"'
+    return subprocess.run(["xcrun", "codesign", "--verify", "--strict", "-R=" + requirement, bundle],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def development_identity(request, previous):
+    listing = subprocess.check_output(["security", "find-identity", "-v", "-p", "codesigning"], text=True)
+    choices = set(re.findall(r'^\s*\d+\)\s+([0-9A-F]{40})\s+"Apple Development:', listing, re.M))
+    if request != "auto":
+        if request.upper() not in choices:
+            raise SystemExit("Supply the SHA-1 of a valid Apple Development signing identity.")
+        choices = {request.upper()}
+    if previous.exists():
+        if previous.is_symlink() or not previous.is_dir():
+            raise SystemExit("Unexpected development bundle path.")
+        choices = {item for item in choices if matches(previous, item)}
+        if not choices:
+            raise SystemExit("Cannot reuse the existing Pinleaf certificate. The previous app was kept. "
+                             "To deliberately switch certificates, move the development bundle aside first.")
+    if len(choices) != 1:
+        raise SystemExit("Choose one Apple Development identity with --apple-development SHA1. "
+                         "List available identities with: security find-identity -v -p codesigning")
+    return choices.pop()
+
+
+def verify_development(bundle):
+    requirement = f'identifier "{APP_ID}" and anchor apple generic'
+    subprocess.run(["xcrun", "codesign", "--verify", "--deep", "--strict", "-R=" + requirement, bundle],
+                   check=True)
+    details = subprocess.check_output(["xcrun", "codesign", "-dv", "--verbose=4", bundle],
+                                      stderr=subprocess.STDOUT, text=True)
+    if (f"Identifier={APP_ID}" not in details.splitlines() or
+            not re.search(r"^Authority=Apple Development:", details, re.M) or
+            not re.search(r"^TeamIdentifier=[A-Z0-9]{10}$", details, re.M)):
+        raise SystemExit("Expected an Apple Development signature with a team ID for Pinleaf.")

@@ -12,12 +12,12 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from native import ROOT, KOTLIN, MARKI, TARGETS, VERSION, binary, current, gradle, options, suffix
+from apple_signing import APP_ID, development_identity, matches, verify_development
+from native import ROOT, KOTLIN, MARKI, TARGETS, VERSION, archive_name, binary, current, gradle, options, package_doc, suffix
 
 PACKAGING = ROOT / "packaging"
 ICONS = ROOT / "build/icons"
 KONAN = Path(os.environ.get("KONAN_DATA_DIR", Path.home() / ".konan"))
-APP_ID = "io.github.hshevin.pinleaf"
 
 
 def digest(path):
@@ -90,7 +90,7 @@ def apple_icon(destination):
     subprocess.run(["iconutil", "-c", "icns", folder, "-o", destination], check=True)
 
 
-def notices(resources, target):
+def notices(resources, target, development=False):
     folder = resources / "licenses"
     folder.mkdir(parents=True)
     for path in ("LICENSE", "LICENSE-XNotes", "licenses/Rhenium-Desktop"):
@@ -114,10 +114,10 @@ def notices(resources, target):
         name = file + ".txt"
         shutil.copyfile(kotlin / "third_party" / name, folder / name)
     for doc in ("QUICKSTART.md", "THIRD_PARTY.md"):
-        shutil.copyfile(ROOT / doc, resources / doc)
+        (resources / doc).write_bytes(package_doc(doc, development))
 
 
-def create_bundle(target, stage):
+def create_bundle(target, stage, identity=None):
     if target == "macos":
         folder = stage / "Pinleaf.app"
         resources = folder / "Contents/Resources"
@@ -138,20 +138,25 @@ def create_bundle(target, stage):
     if target != "macos":
         strip_executable(executable, target)
     executable.chmod(0o755)
-    notices(resources, target)
+    notices(resources, target, bool(identity))
     if target == "linux":
         name = APP_ID + ".desktop"
         shutil.copyfile(PACKAGING / "linux" / name, folder / name)
         shutil.copyfile(ICONS / "icon-512.png", folder / (APP_ID + ".png"))
     if target == "macos":
-        subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", folder], check=True)
-        subprocess.run(["codesign", "--verify", "--deep", "--strict", folder], check=True)
+        subprocess.run(["xcrun", "codesign", "--force", "--sign", identity or "-", "--timestamp=none", folder],
+                       check=True)
+        if identity:
+            verify_development(folder)
+            if not matches(folder, identity):
+                raise SystemExit("Unexpected development certificate. Previous bundle retained.")
+        else:
+            subprocess.run(["codesign", "--verify", "--deep", "--strict", folder], check=True)
     return folder
 
 
-def archive(target, folder):
-    stem = f"Pinleaf-{VERSION}-{TARGETS[target][1]}"
-    path = folder.parent / (stem + (".tar.gz" if target == "linux" else ".zip"))
+def archive(target, folder, development=False):
+    path = folder.parent / archive_name(target, development)
     if target == "macos":
         subprocess.run(["ditto", "-c", "-k", "--norsrc", "--keepParent", folder, path], check=True)
     elif target == "linux":
@@ -174,6 +179,8 @@ def archive(target, folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=[*TARGETS, "all"], nargs="?", default=current())
+    parser.add_argument("--apple-development", nargs="?", const="auto", metavar="SHA1",
+                        help="Build the local macOS development app and reuse its Xcode certificate")
     options(parser)
     args = parser.parse_args()
     selected = list(TARGETS) if args.platform == "all" else [args.platform]
@@ -181,17 +188,21 @@ def main():
         parser.error("Use an Apple Silicon Mac for AppKit, iconutil and codesign")
     if "linux" in selected and current() != "linux" and not args.linux_sysroot:
         parser.error("Provide --linux-sysroot for a Linux cross build")
+    if args.apple_development is not None and selected != ["macos"]:
+        parser.error("--apple-development requires the macos target")
+    development = args.apple_development is not None
+    dist = ROOT / "dist" / ("development" if development else VERSION)
+    identity = development_identity(args.apple_development, dist / "Pinleaf.app") if development else None
     render_icons(args)
     tasks = ["linkReleaseExecutable" + suffix(t) for t in selected]
     if "windows" in selected:
         tasks.insert(0, "-PwindowsResources=" + str(win_resource()))
     gradle(args, *tasks)
-    dist = ROOT / "dist" / VERSION
     dist.mkdir(parents=True, exist_ok=True)
     for target in selected:
         with tempfile.TemporaryDirectory(dir=dist) as tmp:
-            folder = create_bundle(target, Path(tmp))
-            package = archive(target, folder)
+            folder = create_bundle(target, Path(tmp), identity)
+            package = archive(target, folder, development)
             checksum = digest(package)
             dest = dist / folder.name
             # Replace only an earlier Pinleaf build within this checkout.

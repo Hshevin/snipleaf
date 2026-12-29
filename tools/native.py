@@ -17,6 +17,20 @@ TARGETS = {
 }
 
 
+def archive_name(target, development=False):
+    stem = f"Pinleaf-{VERSION}-{TARGETS[target][1]}"
+    if development:
+        stem += "-development"
+    return stem + (".tar.gz" if target == "linux" else ".zip")
+
+
+def package_doc(name, development=False):
+    content = (ROOT / name).read_bytes()
+    if name == "QUICKSTART.md" and development:
+        return content.replace("macOS 为本地临时签名".encode(), "macOS 使用 Apple Development 开发签名".encode())
+    return content
+
+
 def current():
     machine = platform.machine().lower()
     if platform.system() == "Darwin" and machine in ("aarch64", "arm64"):
