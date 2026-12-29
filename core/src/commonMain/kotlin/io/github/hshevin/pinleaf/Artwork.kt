@@ -96,8 +96,8 @@ private fun Canvas.symbol(item: Action, center: Pt, color: Rgba, style: Style) {
             fill(Rect(2.0 + 5.6 * x, 2.0 + 5.6 * y, 4.6, 4.6), if ((x + y) % 2 == 0) color else color.scaleAlpha(.36))
         Action.STYLE -> {
             circle(Pt(7.0, 10.0), 7.3, white)
-            circle(Pt(7.0, 10.0), 6.0, colors[style.color])
-            circle(Pt(7.0, 10.0), weights[style.weight] * .5, if (style.color == 4) ink else white)
+            circle(Pt(7.0, 10.0), 6.0, style.tint)
+            circle(Pt(7.0, 10.0), weights[style.weight] * .5, if (style.tint.luminance() > .52 || style.tint.a < 128) ink else white)
             stroke(VectorPath { m(16.5, 9.0); l(19.0, 11.5); l(21.5, 9.0) }, color, 1.4)
         }
         Action.REDO -> transformed(Affine(a = -1.0, tx = 20.0)) { stroke(glyphs.getValue(item), color, 1.75) }
@@ -133,12 +133,31 @@ internal fun Canvas.paintBar(bar: Toolbar, editor: Editor) {
                 } else symbol(item, cell.center, color, editor.style)
             }
             is Button.Color -> {
-                if (editor.style.color == button.index) {
+                if (editor.style.custom == null && editor.style.color == button.index) {
                     circle(cell.center, 11.2, white)
                     circle(cell.center, 9.7, ink)
                 }
                 if (button.index == colors.lastIndex) circle(cell.center, 8.5, muted)
                 circle(cell.center, 8.0, colors[button.index])
+            }
+            Button.Custom -> {
+                val p = cell.center
+                val custom = editor.style.custom
+                if (custom == null) {
+                    for (i in colors.indices) {
+                        val angle = i * kotlin.math.PI / 3
+                        circle(p + Pt(kotlin.math.cos(angle), kotlin.math.sin(angle)) * 7.0, 3.5, colors[i])
+                    }
+                } else {
+                    circle(p, 11.2, white)
+                    circle(p, 9.7, ink)
+                    circle(p, 8.0, custom)
+                }
+                val plus = if (custom != null && custom.luminance() > .52 && custom.a > 160) ink else white
+                stroke(VectorPath {
+                    moveTo(p - Pt(3.0, 0.0)); lineTo(p + Pt(3.0, 0.0))
+                    moveTo(p - Pt(0.0, 3.0)); lineTo(p + Pt(0.0, 3.0))
+                }, plus, 1.5)
             }
             is Button.Weight -> {
                 if (editor.style.weight == button.index) circle(cell.center, 11.0, mint.withAlpha(50))
@@ -152,6 +171,7 @@ internal fun Canvas.paintBar(bar: Toolbar, editor: Editor) {
     val (title, key) = when (val b = hit.button) {
         is Button.Command -> (if (b.item == Action.COPY) editor.confirmLabel ?: b.item.label else b.item.label) to b.item.shortcut
         is Button.Color -> colorLabels[b.index] to (b.index + 1).toString()
+        Button.Custom -> "自定义颜色" to "G"
         is Button.Weight -> listOf("细", "中", "粗")[b.index] to "[ ]"
     }
     val tw = labelWidth(title, 12.0, false) ?: title.length * 12.0

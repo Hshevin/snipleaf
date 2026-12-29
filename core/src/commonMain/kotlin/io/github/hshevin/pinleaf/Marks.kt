@@ -8,7 +8,19 @@ sealed interface Mark {
 
     data class Box(val rect: Rect, val color: Rgba, val width: Double) : Mark {
         override fun draw(canvas: Canvas, cache: MosaicCache, clip: Rect) {
-            canvas.stroke(roundRect(rect, 0.0), color, width)
+            if (color.a == 255) return canvas.stroke(roundRect(rect, 0.0), color, width)
+            // Some renderers blend both incident strokes at a join. One ring applies alpha once.
+            canvas.fill(VectorPath {
+                roundRect(rect.outset(width / 2), 0.0).replay(this)
+                if (rect.w > width && rect.h > width) {
+                    val hole = rect.outset(-width / 2)
+                    moveTo(hole.topLeft)
+                    lineTo(Pt(hole.left, hole.bottom))
+                    lineTo(Pt(hole.right, hole.bottom))
+                    lineTo(Pt(hole.right, hole.top))
+                    close()
+                }
+            }, color)
         }
     }
 
@@ -19,6 +31,27 @@ sealed interface Mark {
             val length = min(from.distanceTo(to) * .64, width * 4.6 + 4)
             val ear = to - direction * length
             val side = perpendicular * (length * .44)
+            if (color.a < 255) {
+                if (length <= 0) return
+                // Join the shaft and head before compositing, including the round tail cap.
+                val radius = min(width * .5, length * .44)
+                val edge = perpendicular * radius
+                val join = ear + direction * ((length - radius / .44) * .20)
+                val tail = from - direction * radius
+                val curve = direction * (radius * .55228475)
+                canvas.fill(VectorPath {
+                    moveTo(to)
+                    lineTo(ear + side)
+                    lineTo(join + edge)
+                    lineTo(from + edge)
+                    cubicTo(from + edge - curve, tail + edge * .55228475, tail)
+                    cubicTo(tail - edge * .55228475, from - edge - curve, from - edge)
+                    lineTo(join - edge)
+                    lineTo(ear - side)
+                    close()
+                }, color)
+                return
+            }
             canvas.stroke(VectorPath {
                 moveTo(from)
                 lineTo(ear + direction * (length * .28))
@@ -66,7 +99,7 @@ sealed interface Mark {
         override fun draw(canvas: Canvas, cache: MosaicCache, clip: Rect) {
             val shadow = if (color.luminance() > .35) Rgba(0, 0, 0, 105) else Rgba(255, 255, 255, 164)
             canvas.transformed(rotation(box.center, angle)) {
-                canvas.text(words, box.translate(0.0, max(1.0, size * .045)), size, shadow, true, false)
+                canvas.text(words, box.translate(0.0, max(1.0, size * .045)), size, shadow.scaleAlpha(color.a / 255.0), true, false)
                 canvas.text(words, box, size, color, true, false)
             }
         }

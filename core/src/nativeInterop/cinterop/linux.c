@@ -11,7 +11,7 @@ typedef struct {
     int token, monitor, cursor;
     GdkRectangle bounds;
     GtkWidget *window, *overlay, *canvas, *entry;
-    gboolean hidden, preedit;
+    gboolean hidden, preedit, channel;
     guint32 last;
     double last_x, last_y;
     GDBusConnection *bus;
@@ -35,7 +35,7 @@ static int modifiers(guint mask) {
 static gboolean paint(GtkWidget *widget, cairo_t *cr, gpointer id) {
     if (!live(id)) return FALSE;
     emitRegion(region.token, RG_PAINT, .width = gtk_widget_get_allocated_width(widget),
-        .height = gtk_widget_get_allocated_height(widget), .data = cr);
+        .height = gtk_widget_get_allocated_height(widget), .scale = gtk_widget_get_scale_factor(widget), .data = cr);
     return TRUE;
 }
 
@@ -54,8 +54,10 @@ static void finish_input(gboolean accept) {
 static gboolean button(GtkWidget *widget, GdkEventButton *e, gpointer id) {
     if (!live(id)) return FALSE;
     if (region.entry) {
-        if (e->type == GDK_BUTTON_PRESS) finish_input(e->button == 1 || e->button == 3);
-        return TRUE;
+        if (e->type != GDK_BUTTON_PRESS) return TRUE;
+        gboolean channel = region.channel;
+        finish_input(e->button == 1 || e->button == 3);
+        if (!channel || !live(id) || e->button != 1) return TRUE;
     }
     if (e->button == 2 && e->type == GDK_BUTTON_PRESS) {
         emitRegion(region.token, RG_MIDDLE, modifiers(e->state), e->x, e->y);
@@ -192,14 +194,15 @@ static void preedit(GtkEntry *entry, const gchar *text, gpointer id) {
     if (live(id) && GTK_WIDGET(entry) == region.entry) region.preedit = text && *text;
 }
 
-void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial) {
+void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial, double fieldWidth) {
     if (region.token != token || region.entry) return;
+    region.channel = fieldWidth > 0;
     GtkWidget *input = region.entry = gtk_entry_new();
     int width = gtk_widget_get_allocated_width(region.canvas);
     int height = gtk_widget_get_allocated_height(region.canvas);
-    int w = MIN(360, width - 16);
+    int w = MIN(fieldWidth > 0 ? (int)ceil(fieldWidth) : 360, width - 16);
     int h = MAX(38, (int)ceil(1.55 * fontSize + 10));
-    gtk_entry_set_placeholder_text(GTK_ENTRY(input), "输入文字，回车确认");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(input), fieldWidth > 0 ? "色值" : "输入文字，回车确认");
     gtk_entry_set_max_length(GTK_ENTRY(input), 200);
     if (initial) gtk_entry_set_text(GTK_ENTRY(input), initial);
     gtk_entry_set_width_chars(GTK_ENTRY(input), 1);

@@ -1,6 +1,8 @@
 # Pinleaf Core 0.2.0
 
-一次性的区域截图与标注会话。嵌入方保留自己的主窗口、主循环和应用委托。默认的 `captureRegion` 不读写剪贴板、截图历史或文件，不安装全局快捷键、托盘或贴图服务。主机需要 Kotlin/Native 2.2.21 与同一个 MarkI 检出，联调基线见仓库的 `gradle/marki.lock`。
+一次性的区域截图与标注会话。嵌入方保留自己的主窗口、主循环和应用委托。默认的 `captureRegion` 不读写剪贴板、截图历史或文件，不安装全局快捷键、托盘或贴图服务。主机需要 Kotlin/Native 2.2.21 与同一个 MarkI 检出，独立应用的联调基线见仓库的 `gradle/marki.lock`。
+
+独立应用 0.3.0 通过 `DesktopTools.colorPanel` 注入新版 MarkI 选色器。`captureRegion` 的签名、六色预设、确认和取消行为保持不变，嵌入宿主无需提供选色器或剪贴板服务。
 
 ![隐藏 AppKit 面板绘制的合成选区、箭头、中文标注与宿主确认按钮](../docs/embedded.png)
 
@@ -58,7 +60,7 @@ mkdir -p tmp/checks
 PINLEAF_CHECKS="$PWD/tmp/checks" core/build/bin/macosArm64/debugTest/test.kexe
 ```
 
-Apple Silicon 环境可在仓库根目录设置好 `LINUX_SYSROOT` 后运行 `sh tools/verify-core.sh`。脚本只提取当前提交里的 Core、独立示例、Wrapper、构建属性与依赖锁，再单独提取 MarkI 的锁定提交。离线关闭构建缓存，链接三个目标并检查入口和桌面集成符号，临时副本用完即删除。
+Apple Silicon 环境可在仓库根目录设置好 `LINUX_SYSROOT` 后运行 `sh tools/verify-core.sh`。脚本只提取当前提交里的 Core、独立示例、Wrapper、构建属性与依赖锁，再单独提取 MarkI 的锁定提交。离线关闭构建缓存，链接三个目标并检查入口和桌面集成符号，临时副本用完即删除。若本项目私有依赖目录已缓存旧版，可运行 `sh tools/verify-core.sh bbdceca2ee95d00753bf287cab3460e228c4a0a3` 验证旧宿主兼容性。
 
 [独立示例](../examples/consumer/) 只引用 Core。在隔离图形桌面中以 `--synthetic --twice` 启动，先在 1280 × 800 的合成图上从 (160, 96) 拖到 (1040, 624)，按 A 拖箭头、T 单击输入，回车两次，然后在第二次会话按 Esc。按等比缩放后的内容矩形换算位置，需加上左右或上下留白。可加 `--output=/path/to/test.png` 检查结果。仅示例在明确传入该参数且为合成模式时写文件。加 `--cancel` 可验证发起后立即取消。不加参数时点击“测试图”或由用户主动点击“区域截图”。
 

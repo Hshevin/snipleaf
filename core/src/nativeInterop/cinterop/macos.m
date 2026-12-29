@@ -57,7 +57,8 @@ static NSString *keyName(NSEvent *e) {
 @property int token;
 @property NSTrackingArea *tracking;
 @property NSTextField *input;
-- (void)editAt:(NSPoint)point size:(CGFloat)size initial:(NSString *)initial;
+@property BOOL channel;
+- (void)editAt:(NSPoint)point size:(CGFloat)size initial:(NSString *)initial width:(CGFloat)fieldWidth;
 - (void)endInput:(BOOL)accept;
 @end
 
@@ -81,7 +82,7 @@ static NSString *keyName(NSEvent *e) {
     // AppKit has already installed the flipped text context for this draw pass.
     NSSize s = self.bounds.size;
     if (!emitRegion(_token, RG_PAINT, .width = s.width, .height = s.height,
-                  .data = NSGraphicsContext.currentContext.CGContext)) {
+                  .scale = self.window.backingScaleFactor, .data = NSGraphicsContext.currentContext.CGContext)) {
         [NSColor.windowBackgroundColor setFill];
         NSRectFill(dirtyRect);
     }
@@ -110,7 +111,11 @@ static NSString *keyName(NSEvent *e) {
 
 
 - (void)mouseDown:(NSEvent *)event {
-    if (_input) { [self endInput:YES]; return; }
+    if (_input) {
+        BOOL channel = _channel;
+        [self endInput:YES];
+        if (!channel || !self.window) return;
+    }
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     emitRegion(_token, RG_DOWN, modifiers(event) | (event.clickCount == 2 ? RG_DOUBLE : 0), p.x, p.y);
 }
@@ -161,21 +166,22 @@ static NSString *keyName(NSEvent *e) {
     return [super performKeyEquivalent:event];
 }
 
-- (void)editAt:(NSPoint)point size:(CGFloat)size initial:(NSString *)initial {
+- (void)editAt:(NSPoint)point size:(CGFloat)size initial:(NSString *)initial width:(CGFloat)fieldWidth {
     NSSize view = self.bounds.size;
-    CGFloat w = MIN(360, view.width - 16);
+    CGFloat w = MIN(fieldWidth > 0 ? fieldWidth : 360, view.width - 16);
     CGFloat h = MAX(36, size * 1.6 + 8);
     NSRect rect = NSMakeRect(MAX(6, MIN(point.x - 4, view.width - w - 6)),
                             MAX(6, MIN(point.y - 4, view.height - h - 6)), w, h);
+    _channel = fieldWidth > 0;
     _input = [[NSTextField alloc] initWithFrame:rect];
     _input.font = [NSFont systemFontOfSize:MAX(13, size) weight:NSFontWeightSemibold];
     _input.stringValue = initial ?: @"";
-    _input.placeholderString = @"输入文字，回车确认";
+    _input.placeholderString = fieldWidth > 0 ? @"色值" : @"输入文字，回车确认";
     _input.delegate = self;
     _input.usesSingleLineMode = YES;
     _input.maximumNumberOfLines = 1;
     _input.bezelStyle = NSTextFieldRoundedBezel;
-    [_input setAccessibilityLabel:@"标注文字"];
+    [_input setAccessibilityLabel:fieldWidth > 0 ? @"标注色值" : @"标注文字"];
     [self addSubview:_input];
     [self.window makeFirstResponder:_input];
     // Reusing the active field editor must not start a second editing session. On a
@@ -445,9 +451,9 @@ void pinleaf_region_invalidate(int token) {
     if (active.token == token) active.panel.contentView.needsDisplay = YES;
 }
 
-void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial) {
+void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial, double fieldWidth) {
     if (active.token == token) [(PinleafRegionView *)active.panel.contentView editAt:NSMakePoint(x, y) size:fontSize
-        initial:initial ? [NSString stringWithUTF8String:initial] : nil];
+        initial:initial ? [NSString stringWithUTF8String:initial] : nil width:fieldWidth];
 }
 
 void pinleaf_region_visible(int token, int visible) {

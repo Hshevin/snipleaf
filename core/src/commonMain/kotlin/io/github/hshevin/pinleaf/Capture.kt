@@ -33,6 +33,8 @@ class DesktopTools(
     val copy: (RasterImage) -> Boolean,
 ) {
     var style = Style()
+    /** Optional standalone control. Hosts built against earlier MarkI releases need no picker APIs. */
+    var colorPanel: ((Rgba) -> ColorPanel)? = null
     var cancelOnBlur = true
     var quickSave: ((RasterImage) -> Boolean)? = null
     var copyColor: ((String) -> Boolean)? = null
@@ -56,7 +58,7 @@ internal interface OverlayHost {
     fun begin(run: CaptureRun, synthetic: Boolean)
     fun end()
     fun invalidate()
-    fun input(at: Pt, size: Double, initial: String)
+    fun input(request: Effect.Input)
     fun visible(value: Boolean)
 }
 internal expect fun nativeOverlay(): OverlayHost
@@ -101,15 +103,15 @@ internal class CaptureRun(
         frozen = null
         this.origin = origin
         this.scale = scale
-        try { editor = Editor(image, width, height, tools?.style ?: Style(), label) }
+        try { editor = Editor(image, width, height, tools?.style ?: Style(), label, tools?.colorPanel) }
         catch (error: Throwable) { image.close(); throw error }
         live = editor
         tools?.placement = null
         return true
     }
 
-    fun paint(canvas: Canvas, width: Double, height: Double) {
-        editor?.let { it.resize(width, height); it.paint(canvas) }
+    fun paint(canvas: Canvas, width: Double, height: Double, density: Double) {
+        editor?.let { it.resize(width, height); it.paintOverlay(canvas, density) }
     }
 
     fun motion(to: Pt, mods: Mods): Cursor {
@@ -134,7 +136,7 @@ internal class CaptureRun(
         val w = e.view.bounds.w
         val h = e.view.bounds.h
         val next = if (index == 0) checkNotNull(live) else recalled.getOrPut(index) {
-            Editor(replay.snapshot(index - 1), w, h, e.style).apply {
+            Editor(replay.snapshot(index - 1), w, h, e.style, colorPanel = tools.colorPanel).apply {
                 key("a", Mods(primary = true))
                 this.replay = "回放  $index / ${replay.size}    , 上一张   . 返回"
             }
@@ -151,7 +153,7 @@ internal class CaptureRun(
         when (val effect = action(e)) {
             Effect.None -> Unit
             Effect.Cancel -> cancel()
-            is Effect.Input -> host.input(effect.at, effect.size, effect.initial)
+            is Effect.Input -> host.input(effect)
             is Effect.Color -> e.copied = tools?.copyColor?.invoke(effect.value) == true
             is Effect.Recall -> recall(e, effect.step)
             else -> submit(e, effect)

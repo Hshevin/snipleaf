@@ -49,7 +49,7 @@ private class NativeOverlay : OverlayHost {
                     }
                 }) 1 else 0
                 RG_MOVE -> return run.motion(point, mods).ordinal
-                RG_PAINT -> drawNative(checkNotNull(data)) { run.paint(it, width, height) }
+                RG_PAINT -> drawNative(checkNotNull(data)) { run.paint(it, width, height, scale) }
                 RG_CANCEL -> run.cancel()
                 RG_BLUR -> run.blur()
                 RG_DENIED -> run.fail(CaptureResult.PermissionDenied(text?.toKString() ?: "系统未允许截屏。"))
@@ -63,10 +63,7 @@ private class NativeOverlay : OverlayHost {
                         RG_CANCEL_DRAG -> { editor.interrupt(); Effect.None }
                         RG_UP -> editor.up(point, mods)
                         RG_KEY -> editor.key(text?.toKString().orEmpty(), mods)
-                        RG_TEXT -> {
-                            editor.commitText(text?.toKString())
-                            if (text == null && editor.confirmLabel == null) Effect.Cancel else Effect.None
-                        }
+                        RG_TEXT -> editor.finishInput(text?.toKString())
                         else -> Effect.None
                     }
                 }.ordinal
@@ -85,7 +82,8 @@ private class NativeOverlay : OverlayHost {
         pinleaf_region_end(token)
     }
     override fun invalidate() = pinleaf_region_invalidate(token)
-    override fun input(at: Pt, size: Double, initial: String) =
-        pinleaf_region_input(token, at.x, at.y, size, initial)
+    override fun input(request: Effect.Input) = with(request) {
+        pinleaf_region_input(token, at.x, at.y, size, initial, fieldWidth)
+    }
     override fun visible(value: Boolean) = pinleaf_region_visible(token, if (value) 1 else 0)
 }

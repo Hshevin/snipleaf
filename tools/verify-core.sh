@@ -4,7 +4,9 @@ set -eu
 project=$(git rev-parse --show-toplevel)
 cd "$project"
 version=$(git rev-parse HEAD)
-rev=$(git show "$version:gradle/marki.lock")
+# Optional compatibility pass with the host’s existing MarkI checkout.
+rev=${1:-$(git show "$version:gradle/marki.lock")}
+echo "$rev" | grep -Eq '^[a-f0-9]{40}$' || exit 2
 sdk=${LINUX_SYSROOT:-"$project/tmp/linux-sdk"}
 test -d "$sdk/usr/include/gtk-3.0"
 mkdir -p "$project/tmp"

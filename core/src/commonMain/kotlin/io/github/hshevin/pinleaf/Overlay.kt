@@ -34,7 +34,9 @@ internal class SizeBadge(view: Viewport, area: Crop, bar: Toolbar?) {
     fun at(pointer: Pt?) = positions.firstOrNull { pointer == null || it.distanceTo(pointer) > 6.0 }
 }
 
-fun Editor.paint(canvas: Canvas) = with(canvas) {
+fun Editor.paint(canvas: Canvas) = paintOverlay(canvas, 1.0)
+
+internal fun Editor.paintOverlay(canvas: Canvas, density: Double) = with(canvas) {
     val bounds = view.bounds
     val image = view.image
     if (image != bounds) fill(bounds, ink)
@@ -85,8 +87,9 @@ fun Editor.paint(canvas: Canvas) = with(canvas) {
             panel(label, 7.0)
             fixed(info.text, label, 12.0, white, true)
         }
-        if (bar != null) paintBar(bar, this@paint)
+        if (bar != null) paintBar(bar, this@paintOverlay)
     }
+    picker?.let { it.paint(canvas, view, checkNotNull(selection), density); return@with }
     replay?.let {
         val r = Rect(bounds.centerX - 104, 12.0, 208.0, 28.0).inside(bounds)
         if (pointer?.let { p -> r.distanceTo(p) > 10 } != false && toolbar?.frame?.intersects(r) != true) {

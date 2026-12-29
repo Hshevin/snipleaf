@@ -28,6 +28,7 @@ val weights = listOf(2.0, 4.0, 7.0)
 sealed interface Button {
     data class Command(val item: Action) : Button
     data class Color(val index: Int) : Button
+    data object Custom : Button
     data class Weight(val index: Int) : Button
 }
 data class Cell(val button: Button, val box: Rect)
@@ -67,7 +68,7 @@ class Toolbar(val frame: Rect, val palette: Rect?, val cells: List<Cell>, val di
             }.thenBy { it.intersection(crop)?.let { overlap -> overlap.w * overlap.h } ?: 0.0 })
         }
 
-        fun layout(view: Rect, crop: Rect, open: Boolean, confirmLabel: String? = null): Toolbar {
+        fun layout(view: Rect, crop: Rect, open: Boolean, confirmLabel: String? = null, custom: Boolean = false): Toolbar {
             val items = if (confirmLabel == null) Action.entries else Action.entries.filter { it != Action.PIN && it != Action.SAVE }
             val extra = if (confirmLabel == null) 26.0 else (confirmLabel.length * 13.0 + 3).coerceIn(26.0, 116.0)
             val safe = view.outset(-min(8.0, min(view.w, view.h) * .025))
@@ -108,7 +109,8 @@ class Toolbar(val frame: Rect, val palette: Rect?, val cells: List<Cell>, val di
                 }
             }
             val palette = if (!open) null else {
-                val count = colors.size + weights.size
+                val swatches = colors.size + if (custom) 1 else 0
+                val count = swatches + weights.size
                 val slot = min(30.0, (safe.w - 2 * PAD - SEPARATOR) / count)
                 val pw = slot * count + 2 * PAD + SEPARATOR
                 val ph = 42.0
@@ -118,7 +120,8 @@ class Toolbar(val frame: Rect, val palette: Rect?, val cells: List<Cell>, val di
                 val py = if (below + ph > safe.bottom || frame.bottom < crop.top && above >= safe.top) above else below
                 val box = Rect(anchor - pw / 2, py, pw, ph).inside(safe)
                 for (i in colors.indices) cells += Cell(Button.Color(i), Rect(box.x + PAD + slot * i, box.y + 4, slot, ph - 8))
-                val end = box.x + PAD + colors.size * slot
+                if (custom) cells += Cell(Button.Custom, Rect(box.x + PAD + colors.size * slot, box.y + 4, slot, ph - 8))
+                val end = box.x + PAD + swatches * slot
                 dividers += Rect(end + 4.5, box.y + 11, 1.0, 20.0)
                 for (i in weights.indices) cells += Cell(Button.Weight(i), Rect(end + SEPARATOR + slot * i, box.y + 4, slot, ph - 8))
                 box

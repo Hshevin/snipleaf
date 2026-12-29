@@ -16,7 +16,7 @@ struct RegionState {
     int token;
     HWND window, edit, previous;
     HFONT font;
-    bool composing, hidden, track, retry, notifications, synthetic, dragging;
+    bool composing, channel, hidden, track, retry, notifications, synthetic, dragging;
     double dpi;
     HCURSOR cursor;
     ID2D1Factory *factory;
@@ -71,7 +71,7 @@ static bool paint(HWND hwnd, int token) {
     target->SetDpi((float)(dpi * 96), (float)(dpi * 96));
     target->BeginDraw();
     target->SetTransform(D2D1::Matrix3x2F::Identity());
-    bool drawn = emitRegion(token, RG_PAINT, 0, 0, 0, rect.right / dpi, rect.bottom / dpi, 0, 0, 1, target);
+    bool drawn = emitRegion(token, RG_PAINT, 0, 0, 0, rect.right / dpi, rect.bottom / dpi, 0, 0, dpi, target);
     HRESULT result = target->EndDraw();
     target->Release();
     return drawn && SUCCEEDED(result);
@@ -109,12 +109,12 @@ static LRESULT CALLBACK editProc(HWND hwnd, UINT msg, WPARAM key, LPARAM data, U
     return DefSubclassProc(hwnd, msg, key, data);
 }
 
-void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial) {
+void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial, double fieldWidth) {
     if (state.token != token || state.edit) return;
     RECT area = {};
     GetClientRect(state.window, &area);
     double s = state.dpi;
-    int w = (int)fmin(360 * s, area.right - 12);
+    int w = (int)fmin((fieldWidth > 0 ? fieldWidth : 360) * s, area.right - 12);
     int h = (int)ceil(fmax(36, fontSize * 1.6 + 10) * s);
     int left = (int)fmax(4, fmin(x * s - 4, area.right - w - 4));
     int top = (int)fmax(4, fmin(y * s - 4, area.bottom - h - 4));
@@ -125,12 +125,13 @@ void pinleaf_region_input(int token, double x, double y, double fontSize, const 
         regionKey(token, RG_TEXT, "");
         return;
     }
+    state.channel = fieldWidth > 0;
     state.edit = edit;
     state.font = CreateFontW(-(int)lround(fmax(13, fontSize) * s), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE,
         FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
     SendMessageW(edit, WM_SETFONT, (WPARAM)state.font, TRUE);
     SendMessageW(edit, EM_SETLIMITTEXT, 200, 0);
-    SendMessageW(edit, EM_SETCUEBANNER, TRUE, (LPARAM)L"输入文字，回车确认");
+    SendMessageW(edit, EM_SETCUEBANNER, TRUE, (LPARAM)(fieldWidth > 0 ? L"色值" : L"输入文字，回车确认"));
     if (initial && *initial) {
         wchar_t line[202] = {};
         if (MultiByteToWideChar(CP_UTF8, 0, initial, -1, line, 202)) SetWindowTextW(edit, line);
@@ -215,7 +216,11 @@ static LRESULT CALLBACK regionProc(HWND hwnd, UINT msg, WPARAM key, LPARAM data)
             emitRegion(token, RG_CANCEL);
             return 0;
         case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
-            if (state.edit) { endText(true); return 0; }
+            if (state.edit) {
+                bool channel = state.channel;
+                endText(true);
+                if (!channel || state.token != token) return 0;
+            }
             SetFocus(hwnd);
             state.dragging = true;
             if (!state.synthetic) SetCapture(hwnd);

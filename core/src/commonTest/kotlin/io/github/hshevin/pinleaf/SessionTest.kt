@@ -33,7 +33,7 @@ private class StubOverlay : OverlayHost {
     override fun end() { events += "end" }
     var redraws = 0
     override fun invalidate() { redraws++ }
-    override fun input(at: Pt, size: Double, initial: String) { events += "input" }
+    override fun input(request: Effect.Input) { events += "input" }
     override fun visible(value: Boolean) { events += if (value) "show" else "hide" }
 }
 

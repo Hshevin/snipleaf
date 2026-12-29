@@ -14,7 +14,7 @@ typedef struct RegionEvent {
     double x, y, width, height;
     // READY: origin + logical window bounds, a × b premultiplied BGRA bitmap and desktop scale.
     // A portal READY supplies the granted local path in text instead of pixel memory.
-    // PAINT: borrowed native context in data. KEY, TEXT, terminal errors: UTF-8 in text.
+    // PAINT: borrowed native context in data, device pixel ratio in scale. KEY, TEXT, terminal errors: UTF-8 in text.
     int a, b;
     double scale;
     void *data;
@@ -25,7 +25,7 @@ typedef int (*RegionCallback)(RegionEvent *event);
 void pinleaf_region_begin(int token, int synthetic, RegionCallback callback);
 void pinleaf_region_end(int token);
 void pinleaf_region_invalidate(int token);
-void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial);
+void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial, double fieldWidth);
 void pinleaf_region_visible(int token, int visible);
 #ifdef PINLEAF_HIDDEN_TEST
 void pinleaf_test_next_cgimage(void);
