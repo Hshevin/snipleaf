@@ -26,6 +26,7 @@ static const LeafChoice pinChoices[] = {
 #else
     LEAF_ACTION("复制图片    Ctrl+C", "copy"), LEAF_ACTION("另存为 PNG…    Ctrl+S", "save"),
 #endif
+    LEAF_ACTION("复制原文", "original"),
     LEAF_DIV, LEAF_SUB("旋转、镜像与缩放", transformChoices),
     LEAF_ACTION("原始大小与不透明度    0", "reset"), LEAF_ACTION("缩略图    Shift + 双击", "thumbnail"),
     LEAF_ACTION("复制此处色值    Alt + C", "pixel"), LEAF_DIV,
@@ -55,7 +56,12 @@ static const LeafChoice groupChoices[] = {
     LEAF_ACTION("分组 2", "group-2"), LEAF_ACTION("分组 3", "group-3"), LEAF_DIV,
     LEAF_SUB("永久移除", removeChoices), LEAF_END
 };
+static const LeafChoice pasteChoices[] = {
+    LEAF_ACTION("纯文本", "paste-text"), LEAF_ACTION("HTML 源码", "paste-html"),
+    LEAF_ACTION("文件路径列表", "paste-files"), LEAF_END
+};
 static const LeafChoice boardChoices[] = {
+    LEAF_SUB("按格式贴图", pasteChoices),
     LEAF_ACTION("找回刚关闭的贴图", "restore"), LEAF_ACTION("隐藏所有贴图", "toggle"),
     LEAF_SUB("贴图分组", groupChoices), LEAF_SUB("选项", settingChoices), LEAF_END
 };
@@ -68,6 +74,9 @@ static int leafText(int type, int id, const char *key, int flags) {
 }
 static int leafFlags(int id, const LeafChoice *entry) {
     return entry->key ? leafText(PL_QUERY, id, entry->key, 0) : 0;
+}
+static int leafVisible(int id, const LeafChoice *entry) {
+    return !entry->key || strcmp(entry->key, "original") || !(leafFlags(id, entry) & PL_DISABLED);
 }
 static const char *leafTitle(const LeafChoice *entry) {
     if (entry->key && !strcmp(entry->key, "toggle") && leafText(PL_QUERY, 0, "hidden", 0))

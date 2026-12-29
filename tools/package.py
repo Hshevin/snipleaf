@@ -186,8 +186,8 @@ def main():
     if "windows" in selected:
         tasks.insert(0, "-PwindowsResources=" + str(win_resource()))
     gradle(args, *tasks)
-    dist = ROOT / "dist"
-    dist.mkdir(exist_ok=True)
+    dist = ROOT / "dist" / VERSION
+    dist.mkdir(parents=True, exist_ok=True)
     for target in selected:
         with tempfile.TemporaryDirectory(dir=dist) as tmp:
             folder = create_bundle(target, Path(tmp))

@@ -33,8 +33,8 @@ exercise_editor() {
     keys ctrl+Right ctrl+Down
     shot "$1-adjusted"
     click_at 735 653
-    click_at 700 703
-    click_at 860 703
+    click_at 685 703
+    click_at 875 703
     shot "$1-style"
     click_at 633 653
     xdotool mousemove 381 234 mousedown 1

@@ -21,7 +21,7 @@ class SessionFilesTest {
         val expected: ByteArray
         val moved = Pt(-384.0, 121.0)
         PinBoard(TestWindows()).use { board ->
-            assertTrue(board.add(pattern(), Pt(96.0, 54.0), moved))
+            assertTrue(board.add(pattern(), Pt(96.0, 54.0), moved, original = "本次会话的合成文字"))
             assertTrue(board.add(pattern(), Pt(96.0, 54.0), null))
             board.dismiss(2)
             val pin = board[1]!!
@@ -46,6 +46,7 @@ class SessionFilesTest {
             assertEquals(2, next[1]?.group)
             assertEquals(.5, next[1]?.opacity)
             assertEquals(true, next[1]?.thumbnail)
+            assertNull(next[1]?.original)
             assertContentEquals(expected, next[1]!!.export { it.copyRgba() })
             assertNull(RasterImage.load("$home/pin-0.png"))
             next.destroyGroup(2)

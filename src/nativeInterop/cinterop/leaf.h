@@ -9,7 +9,7 @@ extern "C" {
 enum {
     PL_CAPTURE = 1, PL_PASTE, PL_PAINT, PL_BUSY, PL_KEY, PL_SAVE,
     PL_SCROLL, PL_CLOSE, PL_PNG, PL_CLOSE_PINS, PL_BRAND,
-    PL_POINTER, PL_QUERY, PL_STARTUP, PL_SHUTDOWN, PL_RECOVER, PL_CONTEXT
+    PL_POINTER, PL_QUERY, PL_STARTUP, PL_SHUTDOWN, PL_RECOVER, PL_CONTEXT, PL_READ
 };
 enum { PL_SHIFT = 1, PL_PRIMARY = 2, PL_ALT = 4 };
 enum { PL_FROM_SCREEN = 0, PL_FROM_CLIPBOARD = 1, PL_ADJUST = 2, PL_REOPEN = 3 };
@@ -30,6 +30,11 @@ void pl_close(int id);
 int pl_present(int id, int mode, double x, double y, double width, double height, double opacity);
 int pl_copy(const void *rgba, int width, int height);
 int pl_copy_text(const char *text);
+// A PL_READ callback borrows the native board/owner in data, with the requested format in a.
+// x is pixels per host coordinate, y is the native text scale in those coordinates.
+enum { PL_AUTO, PL_AS_TEXT, PL_AS_HTML, PL_AS_FILES };
+void pl_request_paste(int mode);
+int pl_paste_active(void);
 int pl_quick(void);
 typedef struct LeafGeometry { double x, y, scale; } LeafGeometry;
 int pl_geometry(int id, LeafGeometry *geometry);

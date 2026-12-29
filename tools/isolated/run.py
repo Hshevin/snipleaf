@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from native import VERSION, binary, TARGETS  # noqa: E402
 
 CASES = ("app-linux", "scale", "offset", "tray", "save-linux", "portal", "lock", "weston", "consumer",
-         "features-linux", "features-windows", "app-windows", "win-scale", "save-windows", "win-consumer", "suites")
+         "features-linux", "features-windows", "app-windows", "win-scale", "save-windows", "win-consumer", "upgrade", "suites")
 
 
 def need(ok, message):
@@ -50,9 +50,9 @@ def stage(cases, debug=False):
             print(f"Debug {key}  {hashlib.sha256(exe.read_bytes()).hexdigest()}", flush=True)
             continue
         name = f"Pinleaf-{VERSION}-{label}" + (".tar.gz" if key == "linux" else ".zip")
-        archive = ROOT / "dist" / name
+        archive = ROOT / "dist" / VERSION / name
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        need((ROOT / "dist" / (name + ".sha256")).read_text().split()[0] == digest, f"Bad digest: {name}")
+        need((archive.parent / (name + ".sha256")).read_text().split()[0] == digest, f"Bad digest: {name}")
         if key == "linux":
             with tarfile.open(archive) as data:
                 content = data.extractfile("Pinleaf/pinleaf").read()
@@ -61,7 +61,7 @@ def stage(cases, debug=False):
                 content = data.read("Pinleaf/Pinleaf.exe")
         (SHARE / ("pinleaf." + ext)).write_bytes(content)
         print(f"{name}  {digest}", flush=True)
-    if {"app-windows", "win-scale", "features-windows"}.intersection(cases):
+    if {"app-windows", "win-scale", "features-windows", "upgrade"}.intersection(cases):
         subprocess.run(["sh", str(SCRIPTS / "build-probe.sh")], check=True, cwd=ROOT)
     (SHARE / "pinleaf-isolated").write_text("Pinleaf disposable VM only\n")
 

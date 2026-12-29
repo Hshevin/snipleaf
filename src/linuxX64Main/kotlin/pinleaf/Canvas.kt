@@ -7,3 +7,6 @@ import io.github.hshevin.marki.systemCanvas
 import kotlinx.cinterop.*
 
 internal fun drawStandalone(context: COpaquePointer, draw: (Canvas) -> Unit) = draw(systemCanvas(context))
+
+internal fun pinClipboard(@Suppress("UNUSED_PARAMETER") owner: COpaquePointer?) =
+    io.github.hshevin.marki.Clipboard.system(pinLimits)

@@ -17,11 +17,13 @@ static int verifyHiddenWindows(void) {
         NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Pinleaf"];
         menu.autoenablesItems = NO;
         [app menuNeedsUpdate:menu];
-        if (menu.numberOfItems != 14 || ![menu.itemArray[2].title containsString:@"⌃⌥A"] ||
+        if (menu.numberOfItems != 15 || ![menu.itemArray[2].title containsString:@"⌃⌥A"] ||
             ![menu.itemArray[3].title containsString:@"⌃⌥V"] || menu.itemArray[4].isEnabled ||
             menu.itemArray[6].submenu.numberOfItems != 6) return 14;
         if (!pl_copy(pixels, 360, 160)) return 3;
-        if (!fromBoard() || !fromBoard() || app.windows.count != 2) return 4;
+        pl_request_paste(PL_AUTO);
+        pl_request_paste(PL_AUTO);
+        if (app.windows.count != 2) return 4;
         [app menuNeedsUpdate:menu];
         if (!menu.itemArray[4].isEnabled || ![menu.itemArray[4].title containsString:@"2"]) return 15;
         LeafPanel *one = app.windows[@1], *two = app.windows[@2];
@@ -90,6 +92,40 @@ static int verifyHiddenWindows(void) {
         LeafPanel *corner = app.windows[@91];
         if (!corner || corner.visible || !NSContainsRect(work, corner.frame)) return 17;
         pl_close(91);
+
+        // Only the private named board, even when the menu requests a different representation.
+        NSPasteboard *pb = app.privateBoard;
+        [pb clearContents];
+        NSPasteboardItem *mixed = [NSPasteboardItem new];
+        NSString *words = @"Pinleaf · 文字贴图\n一行中文和 English";
+        NSString *html = @"<b>原样保留</b><img src='https://example.invalid/pixel'>";
+        if (![mixed setString:words forType:NSPasteboardTypeString] ||
+            ![mixed setData:[html dataUsingEncoding:NSUTF8StringEncoding] forType:NSPasteboardTypeHTML] ||
+            ![pb writeObjects:@[mixed]]) return 28;
+        NSInteger generation = pb.changeCount;
+        pl_request_paste(PL_AUTO);
+        leafText(PL_KEY, 0, "paste-html", 0);
+        if (pb.changeCount != generation || app.windows.count != 2 || app.windows[@3].visible ||
+            app.windows[@4].visible || !app.windows[@3] || !app.windows[@4]) return 29;
+        if ((leafText(PL_QUERY, 3, "original", 0) & PL_DISABLED) ||
+            app.windows[@3].frame.size.height != 110) return 30;
+        leafText(PL_KEY, 3, "original", 0);
+        if (![[pb stringForType:NSPasteboardTypeString] isEqualToString:words]) return 31;
+        leafText(PL_KEY, 4, "original", 0);
+        if (![[pb stringForType:NSPasteboardTypeString] isEqualToString:html]) return 32;
+        leafText(PL_KEY, 3, "copy", 0);
+        NSBitmapImageRep *card = [NSBitmapImageRep imageRepWithData:[pb dataForType:NSPasteboardTypePNG]];
+        if (card.pixelsHigh != 220 || card.pixelsWide < 360) return 33;
+        [pb clearContents];
+        NSPasteboardItem *file = [NSPasteboardItem new];
+        [file setString:@"file:///synthetic/no-such%20file.png" forType:NSPasteboardTypeFileURL];
+        if (![pb writeObjects:@[file]]) return 34;
+        generation = pb.changeCount;
+        leafText(PL_KEY, 0, "paste-files", 0);
+        if (pb.changeCount != generation || app.windows.count != 3 || !app.windows[@5]) return 35;
+        leafText(PL_KEY, 5, "original", 0);
+        if (![[pb stringForType:NSPasteboardTypeString] isEqualToString:@"/synthetic/no-such file.png"]) return 36;
+        sendLeaf(PL_CLOSE_PINS, 0);
         return 0;
     } @finally {
         [app.privateBoard releaseGlobally];

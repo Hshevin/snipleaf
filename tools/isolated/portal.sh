@@ -30,6 +30,13 @@ echo 'Portal cancelled'
 if xdotool search --onlyvisible --name 'Pinleaf .*截图'; then exit 9; fi
 xclip -selection clipboard -t image/png -o >/host/evidence/portal-cancel.png
 cmp /host/evidence/portal-plain.png /host/evidence/portal-cancel.png
+# XWayland uses the portal for screen access and the foreground X11 clipboard on explicit paste.
+printf 'XWayland clipboard card' | xclip -selection clipboard -t UTF8_STRING -i
+./pinleaf.kexe --paste
+window 'Pinleaf .*贴图'
+shot portal-text
+keys shift+Escape
+test "$(xclip -selection clipboard -o)" = 'XWayland clipboard card'
 for name in denied invalid; do
     ./pinleaf.kexe --capture
     sleep 1

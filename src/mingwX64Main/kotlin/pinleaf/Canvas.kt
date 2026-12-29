@@ -7,3 +7,6 @@ import io.github.hshevin.marki.withWinCanvas
 import kotlinx.cinterop.*
 
 internal fun drawStandalone(context: COpaquePointer, draw: (Canvas) -> Unit) = withWinCanvas(context, draw)
+
+internal fun pinClipboard(owner: COpaquePointer?) =
+    io.github.hshevin.marki.winClipboard(checkNotNull(owner).reinterpret(), pinLimits)

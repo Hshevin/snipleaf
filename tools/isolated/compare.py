@@ -54,6 +54,35 @@ def editor(prefix, card, reference):
     print(f"{prefix}: all {full.width * full.height} desktop pixels, {ink} blue ink and {cells} mosaic changes")
 
 
+def upgrade(prefix, card):
+    bounds = (160, 110, 780, 610)
+    before = card.crop(bounds)
+    result = pixels(prefix + "-ink")
+    visible = pixels(prefix + "-ink-pin").crop(bounds)
+    check(result.size == (620, 500) and result.tobytes() == visible.tobytes(), f"Custom pin display: {prefix}")
+    count = 0
+    for i, (a, b) in enumerate(zip(before.get_flattened_data(), result.get_flattened_data())):
+        if a == b:
+            continue
+        x, y = i % 620, i // 620
+        check(159 <= x <= 460 and 149 <= y <= 356 and
+              min(abs(x - 160), abs(x - 460), abs(y - 150), abs(y - 356)) <= 1,
+              f"Unexpected overlay pixel at {x},{y}: {prefix}")
+        expected = [(v * 127 + c * 128) / 255 for v, c in zip(a, (32, 82, 164))]
+        check(all(abs(v - e) <= 2 for v, e in zip(b, expected)), f"Incorrect alpha at {x},{y}: {prefix}")
+        count += 1
+    check(count >= 2000, f"Missing custom rectangle: {prefix}")
+    check(pixels(prefix + "-ink-undo").getpixel((320, 311))[:3] == (255, 84, 86),
+          f"Undo failed to restore coral: {prefix}")
+    for kind, rows in ([("text", 2), ("html", 1), ("files", 2)] if prefix == "gtk" else [("text", 2)]):
+        note = pixels(prefix + "-" + kind)
+        check(note.height == 116 + 52 * rows and note.width >= 360, f"Bad card size: {prefix} {kind}")
+        for row in range(rows):
+            ink = note.crop((28, 80 + row * 52, note.width - 28, 132 + row * 52))
+            check(sum(c[0] < 100 for c in ink.get_flattened_data()) > 100, f"Empty row: {prefix} {kind}")
+    print(f"{prefix}: {count} blended border pixels, no UI, exact pin, undo, redo, cancel and text cards")
+
+
 def features(prefix, card):
     reference = card.crop((312, 172, 912, 572))
     transposed = reference.transpose(Image.Transpose.TRANSPOSE)
@@ -136,6 +165,7 @@ def main():
     reference = card.crop(selected)
     for platform in ("gtk", "wine"):
         features(platform, card)
+        upgrade(platform, card)
     wayland(card)
     offset_display()
     scaled_pin("gtk", "x11")

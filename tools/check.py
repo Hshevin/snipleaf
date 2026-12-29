@@ -19,7 +19,7 @@ def require(value, message):
 
 
 def check_archives(targets):
-    dist = ROOT / "dist"
+    dist = ROOT / "dist" / VERSION
     for target in targets:
         label = TARGETS[target][1]
         name = f"Pinleaf-{VERSION}-{label}" + (".tar.gz" if target == "linux" else ".zip")

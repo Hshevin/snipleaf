@@ -119,6 +119,7 @@ struct ChoiceMap {
     UINT size;
     void append(HMENU menu, const LeafChoice *entries, int id) {
         for (auto *e = entries; e->label; ++e) {
+            if (!leafVisible(id, e)) continue;
             if (!*e->label) { AppendMenuW(menu, MF_SEPARATOR, 0, nullptr); continue; }
             wchar_t label[160] = {};
             MultiByteToWideChar(CP_UTF8, 0, leafTitle(e), -1, label, 128);
@@ -431,20 +432,34 @@ int pl_copy(const void *rgba, int width, int height) {
     return ok;
 }
 
-static void paste() {
-    if (!openBoard()) { pl_report("剪贴板正忙，请稍后重试。"); return; }
+int pl_paste_active(void) { return !quitting && IsWindow(controller); }
+
+void pl_request_paste(int mode) {
+    if (busy || !pl_paste_active() || sendLeaf(PL_BUSY, 0)) return;
     RECT r = workArea();
-    int w = r.right - r.left, h = r.bottom - r.top, ok = 0;
-    UINT formats[] = {pngFormat, RegisterClipboardFormatW(L"image/png")};
-    for (UINT format : formats) {
-        if (!format || !IsClipboardFormatAvailable(format)) continue;
-        HGLOBAL item = (HGLOBAL)GetClipboardData(format);
+    int w = r.right - r.left, h = r.bottom - r.top;
+    // Preserve support for providers with just image/png or a device bitmap.
+    UINT mime = RegisterClipboardFormatW(L"image/png");
+    if (mode != PL_AUTO || IsClipboardFormatAvailable(pngFormat) ||
+            (!IsClipboardFormatAvailable(mime) && !IsClipboardFormatAvailable(CF_BITMAP))) {
+        HDC dc = GetDC(nullptr);
+        double scale = dc ? GetDeviceCaps(dc, LOGPIXELSX) / 96.0 : 1.0;
+        if (dc) ReleaseDC(nullptr, dc);
+        busy = true;
+        sendLeaf(PL_READ, 0, 0, 1, scale, w, h, mode, 0, controller);
+        busy = false;
+        return;
+    }
+    if (!openBoard()) { pl_report("剪贴板正忙，请稍后重试。"); return; }
+    int ok = 0;
+    if (mime && IsClipboardFormatAvailable(mime)) {
+        HGLOBAL item = (HGLOBAL)GetClipboardData(mime);
         SIZE_T n = item ? GlobalSize(item) : 0;
         void *raw = n && n <= 134217728 ? GlobalLock(item) : nullptr;
-        if (!raw) continue;
-        ok = sendLeaf(PL_PNG, 0, 0, 1, 0, w, h, (int)n, 0, raw);
-        GlobalUnlock(item);
-        if (ok) break;
+        if (raw) {
+            ok = sendLeaf(PL_PNG, 0, 0, 1, 0, w, h, (int)n, 0, raw);
+            GlobalUnlock(item);
+        }
     }
     if (!ok && IsClipboardFormatAvailable(CF_BITMAP)) {
         HBITMAP bitmap = (HBITMAP)GetClipboardData(CF_BITMAP);
@@ -653,13 +668,13 @@ static void command(UINT action) {
     if (pending || sendLeaf(PL_BUSY, 0)) return;
     switch (action) {
         case CAPTURE: sendLeaf(PL_CAPTURE, 0); break;
-        case PASTE: paste(); break;
+        case PASTE: pl_request_paste(PL_AUTO); break;
         case TOGGLE: leafText(PL_KEY, 0, "toggle", 0); break;
         case CLOSE_ALL: sendLeaf(PL_CLOSE_PINS, 0); break;
         case MENU: trayMenu(); break;
         case HELP:
             report(L"在指针所在的屏幕拖动框选。回车或双击复制，P 贴图，S 保存，Esc 取消。\n\n"
-                L"V 移动 · R 矩形 · A 箭头 · L 折线 · B 画笔 · T 文字 · M 马赛克。I 调整颜色和粗细，Z/Y 撤销重做，H 收起工具条。\n\n"
+                L"V 移动 · R 矩形 · A 箭头 · L 折线 · B 画笔 · T 文字 · M 马赛克。I 调整颜色和粗细，G 自定义颜色，Z/Y 撤销重做，H 收起工具条。\n\n"
                 L"拖动贴图移动，滚轮缩放，按住 Shift 滚动调透明度。按 1 / 2 旋转，3 / 4 镜像。Esc 关闭当前贴图，贴图快捷键优先找回。\n\n"
                 L"Alt 放大，C 取色。Shift + S 快存到图片文件夹的 Pinleaf 目录。截图回放和重启恢复默认关闭。");
             break;

@@ -55,6 +55,7 @@ private class Desktop : AutoCloseable, PinWindows {
     private var capture: CaptureSession? = null
     private var export: RasterImage? = null
     private val tools = DesktopTools(save = { save(0, it) }, copy = ::copy).also {
+        it.colorPanel = ::InkPanel
         it.quickSave = { image -> save(0, image, quick = true) }
         it.copyColor = ::copyText
     }
@@ -62,6 +63,7 @@ private class Desktop : AutoCloseable, PinWindows {
     private var preferences = Preferences()
     private val board = PinBoard(this)
     private var stopped = false
+    private var pasting = false
 
     private fun applySettings(value: Preferences) {
         preferences = value
@@ -95,6 +97,43 @@ private class Desktop : AutoCloseable, PinWindows {
         if (preferences.keepPins && files?.suspendPins(board) != true)
             pl_report("未能保留贴图。最多支持 64 张、合计 9600 万像素，请检查可用空间。")
         close()
+    }
+
+    private fun paste(event: LeafEvent): Int = with(event) {
+        if (capture != null || pasting || stopped || width <= 0 || height <= 0) return 0
+        val format = when (a.toUInt()) {
+            PL_AUTO -> null
+            PL_AS_TEXT -> ClipboardFormat.TEXT
+            PL_AS_HTML -> ClipboardFormat.HTML
+            PL_AS_FILES -> ClipboardFormat.FILES
+            else -> return 0
+        }
+        pasting = true
+        try {
+            fun active() = !stopped && capture == null && pl_paste_active() != 0
+            val result = readPin(pinClipboard(data), format, ::active)
+            if (!active()) {
+                if (result is ClipboardResult.Success) result.value.image.close()
+                return 0
+            }
+            when (result) {
+                is ClipboardResult.Success -> {
+                    val pin = result.value
+                    val factor = if (pin.original != null) y.coerceAtLeast(1.0) / 2 else 1 / x.coerceAtLeast(1.0)
+                    if (addPin(pin, factor, width, height)) return 1
+                    pl_report("无法创建贴图。请关闭部分贴图后重试。")
+                }
+                is ClipboardResult.Failure -> pl_report(when (result) {
+                    ClipboardResult.Failure.EMPTY -> if (format != null) "剪贴板中没有所选格式的内容，请重新复制。"
+                        else "请先复制图片、文本、HTML 或本地文件，再试一次。"
+                    ClipboardResult.Failure.CHANGED -> "剪贴板内容已变化，请重新贴图。"
+                    ClipboardResult.Failure.TOO_LARGE -> "内容过大。请缩小图片、选取更短的文字或减少文件数后重试。"
+                    ClipboardResult.Failure.UNAVAILABLE -> "无法访问剪贴板。请回到 Pinleaf 再试一次。"
+                    ClipboardResult.Failure.FAILED -> "无法读取这种格式。可从“按格式贴图”选择其他格式。"
+                })
+            }
+            0
+        } finally { pasting = false }
     }
 
     private fun capture() {
@@ -138,26 +177,26 @@ private class Desktop : AutoCloseable, PinWindows {
                 return 1
             }
             PL_CAPTURE -> {
-                if (capture != null || stopped) return 0
+                if (capture != null || pasting || stopped) return 0
                 capture()
                 return 1
             }
-            PL_BUSY -> return if (capture != null || export != null || stopped) 1 else 0
+            PL_BUSY -> return if (capture != null || export != null || pasting || stopped) 1 else 0
             PL_RECOVER -> {
                 if (!board.canRecover) return 0
                 showResult(board.recover())
                 return 1
             }
+            PL_READ -> return paste(event)
             PL_PASTE, PL_PNG -> {
-                if (capture != null || data == null || width <= 0 || height <= 0) return 0
+                if (capture != null || stopped || pasting || data == null || width <= 0 || height <= 0) return 0
                 val image = if (type == PL_PNG) {
                     if (a !in 1..134217728) return 0
                     RasterImage.decode(data!!.reinterpret<ByteVar>().readBytes(a)) ?: return 0
                 } else RasterImage.fromNative(a, b, RasterFormat.BGRA_PREMULTIPLIED) { pixels, stride ->
                     memcpy(pixels, data, (stride * b).toULong())
                 }
-                val scale = minOf(1 / max(1.0, x), width * .82 / image.width, height * .82 / image.height)
-                return if (board.add(image, Pt(image.width * scale, image.height * scale), null)) 1 else 0
+                return if (addPin(ClipboardPin(image), 1 / max(1.0, x), width, height)) 1 else 0
             }
             PL_CLOSE_PINS -> { board.closeAll(); return 1 }
             PL_CLOSE -> { if (id == 0) capture?.cancel() else board.dismiss(id); return 1 }
@@ -191,6 +230,7 @@ private class Desktop : AutoCloseable, PinWindows {
                     pin.copyColor(::copyText)
                     pl_invalidate(id)
                 } else pin.export(::copy)
+                "original" -> pin.original?.let(::copyText)
                 "pixel" -> pin.contextColor?.let(::copyText)
                 "shift" -> if (pin.inspecting) { pin.switchFormat(); pl_invalidate(id) }
                 "s", "save" -> pin.export { save(id, it, quick = mods.shift) }
@@ -208,6 +248,12 @@ private class Desktop : AutoCloseable, PinWindows {
         return 1
     }
 
+    private fun addPin(pin: ClipboardPin, factor: Double, width: Double, height: Double): Boolean {
+        val image = pin.image
+        val scale = minOf(factor, width * .82 / image.width, height * .82 / image.height)
+        return board.add(image, Pt(image.width * scale, image.height * scale), null, pin.original)
+    }
+
     private fun query(id: Int, key: String): Int {
         val value = key.substringAfter('-').toIntOrNull()
         return when (key) {
@@ -215,6 +261,7 @@ private class Desktop : AutoCloseable, PinWindows {
             "hidden" -> if (board.hidden) 1 else 0
             "restore", "forget" -> disabled(!board.canRecover)
             "toggle" -> disabled(board.count == 0)
+            "original" -> disabled(board[id]?.original == null)
             "pixel" -> disabled(board[id]?.contextColor == null)
             "thumbnail" -> checked(board[id]?.thumbnail == true)
             "clear-replay" -> disabled(tools.replay.size == 0)
@@ -240,6 +287,9 @@ private class Desktop : AutoCloseable, PinWindows {
 
     private fun control(id: Int, key: String): Boolean {
         when (key) {
+            "paste-text" -> pl_request_paste(PL_AS_TEXT.toInt())
+            "paste-files" -> pl_request_paste(PL_AS_FILES.toInt())
+            "paste-html" -> pl_request_paste(PL_AS_HTML.toInt())
             "restore" -> if (board.canRecover) showResult(board.recover())
             "toggle" -> showResult(board.toggle())
             "clear-replay" -> tools.replay.clear()
@@ -279,7 +329,7 @@ private class Desktop : AutoCloseable, PinWindows {
 
     private fun copyText(value: String): Boolean {
         val ok = pl_copy_text(value) != 0
-        if (!ok) pl_report("无法复制颜色，请重试。")
+        if (!ok) pl_report("无法复制文字，请重试。")
         return ok
     }
 

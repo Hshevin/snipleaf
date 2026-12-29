@@ -61,8 +61,9 @@ internal class PinBoard(private val windows: PinWindows) : AutoCloseable {
     }
 
     /** Consumes the image even when the native window fails. */
-    fun add(image: RasterImage, size: Pt, origin: Pt?): Boolean {
+    fun add(image: RasterImage, size: Pt, origin: Pt?, original: String? = null): Boolean {
         val pin = Pin(image, size)
+        pin.original = original
         pin.origin = origin
         pin.group = group.coerceAtLeast(1)
         val id = next++

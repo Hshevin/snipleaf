@@ -102,6 +102,7 @@ static EventHotKeyRef hotkeys[3];
 static void appendChoices(NSMenu *menu, const LeafChoice *choices, int number) {
     menu.autoenablesItems = NO;
     for (const LeafChoice *entry = choices; entry->label; ++entry) {
+        if (!leafVisible(number, entry)) continue;
         if (!entry->label[0]) { [menu addItem:NSMenuItem.separatorItem]; continue; }
         NSString *title = @(leafTitle(entry));
         if (!number && hotkeys[2] && entry->key && !strcmp(entry->key, "toggle")) {
@@ -333,14 +334,17 @@ int pl_copy(const void *rgba, int width, int height) {
     }
 }
 
-static int fromBoard(void) {
+int pl_paste_active(void) {
+    return app.testing || (!app.suspended && activeSession());
+}
+
+void pl_request_paste(int mode) {
+    if (app.busy || !pl_paste_active() || sendLeaf(PL_BUSY, 0)) return;
     NSScreen *screen = pointerScreen();
-    NSPasteboard *clipboard = board();
-    NSString *type = [clipboard availableTypeFromArray:@[NSPasteboardTypePNG, NSPasteboardTypeTIFF, UTTypeJPEG.identifier]];
-    NSData *data = type ? [clipboard dataForType:type] : nil;
-    if (!data.length || data.length > 134217728) return 0;
-    return sendLeaf(PL_PNG, 0, 0, screen.backingScaleFactor, 0, screen.visibleFrame.size.width,
-        screen.visibleFrame.size.height, (int)data.length, 0, (void *)data.bytes);
+    app.busy = YES;
+    sendLeaf(PL_READ, 0, 0, screen.backingScaleFactor, 1, screen.visibleFrame.size.width,
+        screen.visibleFrame.size.height, mode, 0, (__bridge void *)board());
+    app.busy = NO;
 }
 
 static NSString *folder(NSSearchPathDirectory kind) {
@@ -594,7 +598,7 @@ static OSStatus hotkey(EventHandlerCallRef next, EventRef event, void *unused) {
         if (tag <= 2) [self trigger:(int)tag];
         else if (tag == 3) sendLeaf(PL_CLOSE_PINS, 0);
         else pl_report("在指针所在的屏幕拖动框选。回车或双击复制，P 贴图，S 保存，Esc 取消。\n\n"
-            "V 移动 · R 矩形 · A 箭头 · B 画笔 · T 文字 · M 马赛克。I 调整颜色和粗细，⌘Z 撤销，⇧⌘Z 重做。方向键微调，H 收起工具条。\n\n"
+            "V 移动 · R 矩形 · A 箭头 · B 画笔 · T 文字 · M 马赛克。I 调整颜色和粗细，G 自定义颜色，⌘Z 撤销，⇧⌘Z 重做。方向键微调，H 收起工具条。\n\n"
             "拖动贴图移动，滚轮缩放，按住 ⇧ 滚动调透明度。按 1 / 2 旋转，3 / 4 镜像。Esc 关闭当前贴图，贴图快捷键优先找回。\n\n"
             "L 画折线，右键结束，Alt 放大，C 取色。Shift + S 快捷保存到图片目录。截图回放和重启恢复默认关闭。");
     });
@@ -608,10 +612,13 @@ static OSStatus hotkey(EventHandlerCallRef next, EventRef event, void *unused) {
 }
 - (void)permissionHelp {
     NSAlert *alert = [NSAlert new];
-    alert.messageText = @"需要允许 Pinleaf 截取屏幕";
-    alert.informativeText = @"在“系统设置 → 隐私与安全性 → 屏幕与系统录音”中允许 Pinleaf，然后重试。若系统提示，请退出并重新打开应用。剪贴板贴图无需录屏权限。";
+    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    alert.messageText = version ? [NSString stringWithFormat:@"需要允许 Pinleaf %@ 截取屏幕", version]
+        : @"需要允许 Pinleaf 截取屏幕";
+    alert.informativeText = @"在“系统设置 → 隐私与安全性 → 屏幕与系统录音”中允许 Pinleaf，然后重试。更换本地构建后，系统可能要求重新授权。请确认打开的是当前版本，按系统提示退出并重新打开。剪贴板贴图无需录屏权限。";
     [alert addButtonWithTitle:@"打开系统设置"];
     [alert addButtonWithTitle:@"重试"];
+    [alert addButtonWithTitle:@"在访达中显示此版本"];
     [alert addButtonWithTitle:@"取消"];
     _busy = YES;
     [NSApp activate];
@@ -621,13 +628,15 @@ static OSStatus hotkey(EventHandlerCallRef next, EventRef event, void *unused) {
         [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]];
     else if (response == NSAlertSecondButtonReturn)
         dispatch_async(dispatch_get_main_queue(), ^{ [self trigger:PL_START_CAPTURE]; });
+    else if (response == NSAlertThirdButtonReturn)
+        [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[NSBundle.mainBundle.bundleURL]];
 }
 
 - (void)trigger:(int)action {
     if (_busy || _suspended || !activeSession()) return;
     if (sendLeaf(PL_BUSY, 0)) return;
     if (action == PL_START_PASTE) {
-        if (!fromBoard()) pl_report("剪贴板中没有可贴的图片。请先复制 PNG、JPEG 或 TIFF 图片，再试一次。");
+        pl_request_paste(PL_AUTO);
         return;
     }
     sendLeaf(PL_CAPTURE, 0);

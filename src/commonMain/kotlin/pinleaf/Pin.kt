@@ -43,6 +43,8 @@ class Pin(val image: RasterImage, initial: Pt) : AutoCloseable {
     var thumbnail = false
         private set
     internal var group = 1
+    // In-memory only. Restored pins contain just the rendered pixels.
+    internal var original: String? = null
     internal var origin: Pt? = null
     internal var visible = false
     internal var reopening = false

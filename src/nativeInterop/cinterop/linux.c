@@ -160,6 +160,7 @@ static void pin_action(GtkMenuItem *action, gpointer data) {
 }
 static void append_choices(GtkWidget *menu, const LeafChoice *choices, int id) {
     for (const LeafChoice *e = choices; e->label; ++e) {
+        if (!leafVisible(id, e)) continue;
         if (!*e->label) { item(menu, NULL, NULL, NULL); continue; }
         const char *label = leafTitle(e);
         if (e->children) {
@@ -312,29 +313,57 @@ int pl_copy(const void *rgba, int width, int height) {
     return 1;
 }
 
-static void paste_image(void) {
+static gboolean focused(void);
+
+int pl_paste_active(void) { return !quitting && (GDK_IS_X11_DISPLAY(gdk_display_get_default()) || focused()); }
+
+static void selection_changed(GtkClipboard *board, GdkEventOwnerChange *event, gpointer data) {
+    (void)board; (void)event;
+    *(gboolean *)data = TRUE;
+}
+
+static void paste_content(int mode) {
     GdkMonitor *monitor = pointer_monitor();
-    if (!monitor) return;
+    if (!monitor || !pl_paste_active()) return;
     GdkRectangle area;
     gdk_monitor_get_workarea(monitor, &area);
     int scale = gdk_monitor_get_scale_factor(monitor);
-    GtkClipboard *board = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
     busy = TRUE;
-    int ok = 0;
-    const char *formats[] = {"image/png", "image/jpeg", "image/bmp", "image/tiff", "image/webp"};
-    for (unsigned i = 0; i < G_N_ELEMENTS(formats); i++) {
-        GdkAtom format = gdk_atom_intern_static_string(formats[i]);
-        if (!gtk_clipboard_wait_is_target_available(board, format)) continue;
-        GtkSelectionData *contents = gtk_clipboard_wait_for_contents(board, format);
-        if (!contents) continue;
-        int n = gtk_selection_data_get_length(contents);
-        if (n > 0) ok = sendLeaf(PL_PNG, 0, 0, scale, 0, area.width, area.height, n, 0,
-            (void *)gtk_selection_data_get_data(contents), NULL);
-        gtk_selection_data_free(contents);
-        if (ok) break;
+    // Keep the extra raster types accepted by 0.2.0. MarkI handles PNG, JPEG and text formats.
+    GtkClipboard *board = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+    gboolean changed = FALSE;
+    gulong watch = g_signal_connect(board, "owner-change", G_CALLBACK(selection_changed), &changed);
+    GdkAtom extra = GDK_NONE;
+    if (mode == PL_AUTO) {
+        GdkAtom *targets = NULL;
+        gint count = 0;
+        const char *formats[] = {"image/png", "image/jpeg", "image/bmp", "image/tiff", "image/webp"};
+        if (gtk_clipboard_wait_for_targets(board, &targets, &count)) {
+            for (unsigned i = 0; i < G_N_ELEMENTS(formats); i++) {
+                GdkAtom format = gdk_atom_intern_static_string(formats[i]);
+                int j = 0;
+                while (j < count && targets[j] != format) ++j;
+                if (j == count) continue;
+                if (i >= 2) extra = format;
+                break;
+            }
+        }
+        g_free(targets);
+    }
+    if (!changed && extra != GDK_NONE && pl_paste_active()) {
+        GtkSelectionData *contents = gtk_clipboard_wait_for_contents(board, extra);
+        int n = contents ? gtk_selection_data_get_length(contents) : 0;
+        if (!changed && pl_paste_active() && (n <= 0 || !sendLeaf(PL_PNG, 0, 0, scale, 0,
+                area.width, area.height, n, 0, (void *)gtk_selection_data_get_data(contents), NULL)))
+            pl_report("无法读取这张图片。请先复制为 PNG 再试。");
+        if (contents) gtk_selection_data_free(contents);
+    }
+    g_signal_handler_disconnect(board, watch);
+    if (pl_paste_active()) {
+        if (changed) pl_report("剪贴板内容已变化，请重新贴图。");
+        else if (extra == GDK_NONE) sendLeaf(PL_READ, 0, 0, scale, 1, area.width, area.height, mode);
     }
     busy = FALSE;
-    if (!ok) pl_report("剪贴板中没有可贴的图片。请先复制一张图片再试。");
 }
 
 static gboolean png_suffix(const char *path) {
@@ -642,7 +671,7 @@ static void update_launcher(void) {
             g_object_unref(small);
         }
         launcher_button(row, "区域截图", CAPTURE, "拖动框选，回车复制");
-        launcher_button(row, "贴图", PASTE, "将剪贴板图片贴到桌面");
+        launcher_button(row, "贴图", PASTE, "将图片、文字或文件路径贴到桌面");
         launcher_button(row, "更多", MENU, "快捷键、帮助与退出");
     }
     const char *tip = wayland ? "由桌面门户截屏" : fallback ? "快捷键冲突，可在菜单改键" :
@@ -680,12 +709,12 @@ static gboolean focused(void) {
     return active;
 }
 
-static gboolean paste_after_present(gpointer unused) {
-    (void)unused;
+static gboolean paste_after_present(gpointer data) {
+    int mode = GPOINTER_TO_INT(data);
     pending = FALSE;
     if (!available()) return G_SOURCE_REMOVE;
     if (focused()) {
-        paste_image();
+        paste_content(mode);
         return G_SOURCE_REMOVE;
     }
     // No automatic activation was granted. A foreground action supplies a new seat serial.
@@ -699,14 +728,15 @@ static gboolean paste_after_present(gpointer unused) {
     busy = TRUE;
     int response = gtk_dialog_run(GTK_DIALOG(dialog));
     busy = FALSE;
-    if (response == GTK_RESPONSE_ACCEPT && focused()) paste_image();
+    if (response == GTK_RESPONSE_ACCEPT && focused()) paste_content(mode);
     gtk_widget_destroy(dialog);
     return G_SOURCE_REMOVE;
 }
 
-static void request_paste(void) {
-    if (GDK_IS_X11_DISPLAY(gdk_display_get_default()) || focused()) {
-        paste_image();
+void pl_request_paste(int mode) {
+    if (!available()) return;
+    if (pl_paste_active()) {
+        paste_content(mode);
         return;
     }
     // A desktop shortcut can invoke --paste with no focused client surface.
@@ -714,7 +744,7 @@ static void request_paste(void) {
     gtk_widget_grab_focus(paste_button);
     gtk_window_present(GTK_WINDOW(launcher));
     pending = TRUE;
-    g_timeout_add(180, paste_after_present, NULL);
+    g_timeout_add(180, paste_after_present, GINT_TO_POINTER(mode));
 }
 
 static void command(int action, gboolean wait_for_menu) {
@@ -734,14 +764,14 @@ static void command(int action, gboolean wait_for_menu) {
             else g_idle_add(begin_capture, NULL);
             break;
         }
-        case PASTE: request_paste(); break;
+        case PASTE: pl_request_paste(PL_AUTO); break;
         case CLOSE_ALL: sendLeaf(PL_CLOSE_PINS, 0); break;
         case HELP:
             pl_report(wayland ?
                 "Wayland 由系统门户确认截图。可将 pinleaf --capture 与 pinleaf --paste 绑定到桌面快捷键。\n\n"
-                "拖动框选，回车复制，P 贴图，S 保存，Esc 取消。Shift + S 快存。Alt 放大，C 取色。右键贴图查看更多操作，使用“更多”找回或切换分组。置顶和位置由合成器决定。" :
+                "拖动框选，回车复制，P 贴图，S 保存，Esc 取消。Shift + S 快存。G 自定义颜色。Alt 放大，C 取色。右键贴图查看更多操作，使用“更多”找回或切换分组。置顶和位置由合成器决定。" :
                 "指针所在屏幕拖动框选，回车或双击复制，P 贴图，S 保存，Esc 取消。\n\n"
-                "R 矩形 · A 箭头 · L 折线 · B 画笔 · T 文字 · M 马赛克 · V 移动。I 调整颜色和粗细，Z/Y 撤销重做，H 收起工具条。\n\n"
+                "R 矩形 · A 箭头 · L 折线 · B 画笔 · T 文字 · M 马赛克 · V 移动。I 调整颜色和粗细，G 自定义颜色，Z/Y 撤销重做，H 收起工具条。\n\n"
                 "拖动贴图移动，滚轮缩放，按住 Shift 滚动调透明度。按 1 / 2 旋转，3 / 4 镜像。Esc 关闭当前贴图，贴图快捷键优先找回。\n\n"
                 "Alt 放大，C 取色。Shift + S 快存到图片文件夹的 Pinleaf 目录。截图回放和重启恢复默认关闭。");
             break;
