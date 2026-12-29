@@ -1,6 +1,15 @@
 # Pinleaf 操作核对表
 
-参考 [Snipaste 基础操作](https://docs.snipaste.com/zh-cn/getting-started) 的功能范围，按上次评估的文档小节计数。0.2.0 的 24 项操作及检查方法保留如下。0.3.0 在独立应用中增加自定义颜色和多格式贴图。原有的选区微调、笔宽和透明度不重复计数。具体平台与证据见[本地验收记录](../VERIFICATION.md)。
+参考 [Snipaste 基础操作](https://docs.snipaste.com/zh-cn/getting-started) 的功能范围，按上次评估的文档小节计数。0.2.0 的 24 项操作及检查方法保留如下。0.3.0 在独立应用中增加自定义颜色和多格式贴图，0.4.0 又接入拖边缩放和鼠标穿透。至此，先前列出的 24 项应用操作和 4 项框架能力均已接入。原有的选区微调、笔宽和透明度不重复计数。具体平台与证据见[本地验收记录](../VERIFICATION.md)。
+
+## 0.4.0 新增的独立应用操作
+
+| 操作 | 如何检查 |
+| --- | --- |
+| 贴图拖边缩放 | 贴出一张图，拖动右下角，检查左上角固定。再拖左边，检查右边中点固定。拖动时按 Esc 应恢复原框。复制并检查原始分辨率。Wayland 由合成器处理拖动与取消，必要时在图片周围留白。 |
+| 可逆鼠标穿透 | 部分重叠两张贴图，给上层按 X。拖动重叠区域，确认只有下层跟着移动。常驻菜单中选择“取消全部鼠标穿透”。再次拖动上层。隐藏后显示、关闭后找回，恢复的贴图都应该可以点击。 |
+
+[共享尺寸和像素测试](../src/commonTest/kotlin/pinleaf/PinResizeTest.kt) · [双窗口与菜单测试](../tools/isolated/pin-edges.sh) · [嵌套 Wayland 测试](../tools/isolated/weston-pins.sh) · [恢复菜单](restore-input.png)
 
 ## 0.3.0 新增的独立应用操作
 
@@ -9,7 +18,7 @@
 | 自定义标注颜色 | 画矩形，按 E 选中，再按 G。Tab 进入 HEX 字段，输入 `802052A4`，回车提交字段。矩形应预览半透明蓝色。再按回车确认后，撤销一次回到原色，重做后再次调色再按 Esc，保留刚确认的蓝色。可对照[选色面板](ink-picker.png)与[实际输出](ink-result.png)。 |
 | 多格式贴图 | 复制两行中英文，中键点常驻图标。右键可复制原文，普通复制得到[文字图片](text-card.png)。用“按格式贴图”指定 HTML 源码或文件路径列表。检查标签仍为文字，路径按行呈现，不读取文件。 |
 
-颜色面板和剪贴板仅在用户操作时启用。测试涵盖[选色和透明像素](../src/commonTest/kotlin/pinleaf/InkPanelTest.kt)、[内容优先级及换行](../src/commonTest/kotlin/pinleaf/ClipboardPinTest.kt)、[私有粘贴板](../src/nativeInterop/cinterop/macos-test.h)及[隔离桌面操作](../tools/isolated/upgrade.sh)。可逆鼠标穿透和贴图拖边缩放仍待 MarkI 提供窗口能力。
+颜色面板和剪贴板仅在用户操作时启用。测试涵盖[选色和透明像素](../src/commonTest/kotlin/pinleaf/InkPanelTest.kt)、[内容优先级及换行](../src/commonTest/kotlin/pinleaf/ClipboardPinTest.kt)、[私有粘贴板](../src/nativeInterop/cinterop/macos-test.h)及[隔离桌面操作](../tools/isolated/upgrade.sh)。
 
 ## 共享截图与标注 · 11 项
 
@@ -53,4 +62,4 @@
 
 - 选区已确定时，A 和 S 仍用于箭头和保存。按住 Alt 或 Option 再用 WASD 可继续微调准星。第一次按贴图快捷键优先找回最近关闭的贴图，常驻图标中键始终读取剪贴板。
 - 回放只缓存完成后的选区成图，不保留整块屏幕。默认关闭。临时找回默认只保留最近关闭的 1 张，退出即清空。正常退出后恢复打开贴图须另行开启。颜色、图片和文件都在本地处理。
-- 0.3.0 使用 MarkI 的 ColorPickerState、Scene.colorPicker 与 Clipboard。选色器以独立宿主提供的面板接入，嵌入版继续使用原来的六色预设。各平台原有图片复制兼容格式保留。
+- 0.4.0 在独立应用中通过 MarkI ToolWindow 借用每个贴图窗口，销毁前解除绑定。选色与剪贴板继续使用 ColorPickerState、Scene.colorPicker 与 Clipboard。选色器以独立宿主提供的面板接入，嵌入版继续使用原来的六色预设。各平台原有图片复制兼容格式保留。

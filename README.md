@@ -1,4 +1,4 @@
-# Pinleaf 0.3.0
+# Pinleaf 0.4.0
 
 原生桌面截图和贴图工具。菜单栏或托盘常驻，框选后只显示一条工具栏。回车或双击复制，按 **P** 贴到桌面，按 **S** 另存 PNG。所有图像在本机处理。
 
@@ -8,7 +8,14 @@
 
 上图来自隔离桌面中实际运行的 Pinleaf。底图是本项目绘制的测试卡。[从贴图复制的结果](docs/confirmed.png)只包含原始选区和箭头。
 
-## 0.3.0 的两个新入口
+## 0.4.0 的贴图操作
+
+- **拖边缩放**。从四边和四角拖动会调整显示大小，图片保持比例。从中间拖动可以移动。按 0 回到原始像素。缩放不改变复制或保存的分辨率。
+- **鼠标穿透**。选中一张贴图后按 X，或在右键菜单中开启。点击会交给下面的窗口。从常驻菜单的“取消全部鼠标穿透”恢复操作。开启穿透的贴图仍有键盘焦点时，也可按 X 或 Esc 单独恢复。
+
+[查看穿透提示](docs/through.png) · [查看隔离桌面的恢复菜单](docs/restore-input.png) · [检查拖边和穿透](docs/FEATURES.md)
+
+## 选色与剪贴板
 
 - 框选后按 **G**，或按 I 再点击彩色加号，自定义标注的 RGB、透明度和 HEX。选中已有图形或文字后可以直接预览。确认会形成一步修改，Esc 放弃草稿。
 - 复制一段文字后，中键点常驻图标即可生成桌面贴图。菜单里的“按格式贴图”可以指定纯文本、HTML 源码或文件路径。右键贴图可复制原文。HTML 按源码显示，路径仅供阅读，不打开文件或网址。
@@ -22,12 +29,12 @@
 | 平台 | 本地成品 | 区域截图 | 贴图或找回 |
 | --- | --- | --- | --- |
 | Apple Silicon，macOS 14+，开发签名版 | `dist/development/Pinleaf.app` | ⌃⌥A | ⌃⌥V |
-| Apple Silicon，macOS 14+，临时签名版 | `dist/0.3.0/Pinleaf.app` | ⌃⌥A | ⌃⌥V |
-| Windows x64 | `dist/0.3.0/Pinleaf-windows-x64/Pinleaf.exe` | Ctrl+Alt+A | Ctrl+Alt+V |
-| Linux x64，X11 | `dist/0.3.0/Pinleaf-linux-x64/pinleaf` | Ctrl+Alt+A | Ctrl+Alt+V |
+| Apple Silicon，macOS 14+，可选临时签名版（需指定 `--ad-hoc` 构建） | `dist/0.4.0/Pinleaf.app` | ⌃⌥A | ⌃⌥V |
+| Windows x64 | `dist/0.4.0/Pinleaf-windows-x64/Pinleaf.exe` | Ctrl+Alt+A | Ctrl+Alt+V |
+| Linux x64，X11 | `dist/0.4.0/Pinleaf-linux-x64/pinleaf` | Ctrl+Alt+A | Ctrl+Alt+V |
 | Linux x64，Wayland 或 XWayland | 同上 | 小入口或 `--capture` | 小入口或 `--paste` |
 
-- 标准成品和归档按版本放在 `dist/0.3.0/`。旧版保留在原位。升级前先从菜单退出已有程序，避免快捷键或单实例转发仍指向旧版。
+- Windows 和 Linux 包按版本放在 `dist/0.4.0/`。macOS 开发签名版复用 `dist/development/Pinleaf.app`，同目录的压缩包带版本号。上一版开发签名应用另存于 `dist/0.3.0/development/Pinleaf.app`。升级前先从菜单退出已有程序，避免快捷键或单实例转发仍指向旧版。
 - 首次运行请看取景框叶片图标。左键截图，中键从剪贴板贴图，右键打开菜单。贴图快捷键会优先找回刚关闭的贴图。快捷键冲突时程序会尝试备用组合，菜单显示实际按键。可换到其他预设或停用全局快捷键。没有传统托盘的 Linux 桌面使用紧凑的三按钮入口。
 - macOS 首次主动截图会申请系统录屏权限。没有权限时可以继续用剪贴板贴图。Wayland 需要[系统截图门户](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html)及对应后端。置顶、定位和透明度受窗口管理器或合成器支持程度限制。
 - 可执行程序支持 `--capture`、`--paste` 和 `--help`。Linux 和 Windows 在可识别常驻实例时将前两种请求交给已有进程。Linux 随包的 desktop 文件供可选的桌面集成，假定 pinleaf 已在 PATH 中。解压直接运行二进制即可。
@@ -39,7 +46,7 @@
 2. 按 R 画矩形、A 画箭头、B 用画笔、T 输入文字、M 打马赛克。按 L 后拖动画直线，连续单击可画折线。Tab 切换箭头，右键收笔。I 选预设和粗细，G 自定义颜色，H 隐藏工具条。
 3. 按住 ⌘ 或 Ctrl 单击已有标注，或撤销再重做，即可修改。文字框四角可缩放，拖动圆点旋转，按住 Shift 拖角回正。E 可重新输入选中的文字。
 4. Enter 复制，P 或选区中键就地贴图，S 另存 PNG。Shift+S 快存到系统图片目录下的 Pinleaf 子文件夹。取消保存对话框可以继续编辑，Esc 取消本次截图。
-5. 拖动贴图移动，滚轮缩放，按住 Shift 滚动调透明度。1、2 旋转，3、4 镜像，Shift+双击切换缩略图，中键恢复 100%。Alt 或 Option 放大取色，右键可复制点击处的颜色。复制和保存保留旋转、镜像与原始分辨率。
+5. 拖动贴图移动，拖边或滚轮缩放，按住 Shift 滚动调透明度。1、2 旋转，3、4 镜像，Shift+双击切换缩略图，中键恢复 100%。Alt 或 Option 放大取色，右键可复制点击处的颜色。复制和保存保留旋转、镜像与原始分辨率。
 6. Esc 或双击关闭当前贴图，默认可在本次运行中找回最近关闭的 1 张。Shift+Esc 永久移除。常驻菜单可切换分组、隐藏或重新显示。详见[快速使用](QUICKSTART.md)。
 
 ![合成测试卡上的选中文字、旋转手柄和折线箭头](docs/transform.png)
@@ -52,7 +59,7 @@
 
 使用 JDK 21、Git、Gradle Wrapper 8.13、Kotlin/Native 2.2.21。Python 3.9 或更高版本只用于构建、校验和隔离测试脚本。正式应用不需要 Python 或 JVM。
 
-`gradle/marki.lock` 固定 MarkI 到 `bfb22eea851f46af36fb4b34d5a818e0074b68ca`。这是本地提交，构建时需要含该对象的仓库或已检出的私有依赖。Gradle 优先从同级 Git 仓库读取该对象，隔离检出到 `.deps/marki-<SHA>`。也可传 `-PmarkiRepository=/path/to/mark-one-kt` 或向 Python 脚本传 `--marki-repository`。不会在同级工程中编译。使用其他宿主时，仅把 `core/` 加进宿主 composite，由宿主统一提供唯一的 MarkI。
+`gradle/marki.lock` 固定 MarkI 到 `603f613ceeae1ae4c8ca74d34e86965fd6654539`。这是本地提交，构建时需要含该对象的仓库或已检出的私有依赖。Gradle 优先从同级 Git 仓库读取该对象，隔离检出到 `.deps/marki-<SHA>`。也可传 `-PmarkiRepository=/path/to/mark-one-kt` 或向 Python 脚本传 `--marki-repository`。不会在同级工程中编译。使用其他宿主时，仅把 `core/` 加进宿主 composite，由宿主统一提供唯一的 MarkI。
 
 | 构建目标 | 本机依赖 | 调试构建任务 |
 | --- | --- | --- |
@@ -97,7 +104,7 @@ export LINUX_SYSROOT="$PWD/tmp/linux-sdk"
 python3 -B tools/check.py --all --offline
 python3 -B tools/package.py all --offline
 python3 -B tools/check.py --all --archives-only
-(cd dist/0.3.0 && shasum -a 256 -c *linux*.sha256 *windows*.sha256)
+(cd dist/0.4.0 && shasum -a 256 -c *linux*.sha256 *windows*.sha256)
 (cd dist/development && shasum -a 256 -c *.sha256)
 ```
 
