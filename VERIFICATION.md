@@ -50,8 +50,8 @@ export LINUX_SYSROOT="$PWD/tmp/linux-sdk"
 python3 -B tools/check.py --all --offline
 sh tools/verify-core.sh
 sh tools/verify-core.sh bbdceca2ee95d00753bf287cab3460e228c4a0a3
-python3 -B tools/package.py all --offline
-python3 -B tools/check.py --all --archives-only
+python3 -B tools/package.py all --offline --ad-hoc
+python3 -B tools/check.py --all --archives-only --ad-hoc
 (cd dist/0.3.0 && shasum -a 256 -c *.sha256)
 ```
 
@@ -74,7 +74,7 @@ uv run --offline --no-project --with 'pillow>=12.1' python -B tools/isolated/com
 
 ## macOS 开发签名版
 
-在同一台 Apple Silicon Mac 上，使用 Xcode 工具链和钥匙串中已有的 Apple Development 证书单独打包到 `dist/development/Pinleaf.app`。从两张同名、同团队证书中选取有效期更长者。签名检查核对 Apple 证书链、开发身份、团队标识和应用标识。没有将个人证书信息写入项目配置。
+在同一台 Apple Silicon Mac 上，使用 Xcode 工具链和钥匙串中已有的 Apple Development 证书单独打包到 `dist/development/Pinleaf.app`。从两张同名、同团队证书中选取有效期更长者。签名检查核对 Apple 证书链、开发身份、团队标识和应用标识。本机默认指纹保存在 Git 忽略的 `local.properties` 中，未写入版本库。
 
 两个资源内容不同的 Pinleaf 0.3.0 副本签名后具有不同的 CDHash。两者的指定要求（designated requirement）一致，并且相互通过对方的要求校验。旧临时签名版不匹配该要求。另测了同名证书选择、无效指纹拒绝、解压后的严格验签、启动参数 `--help` 和原成品 150 个文件的完整性。未调用实际取屏或验证系统授权迁移。
 

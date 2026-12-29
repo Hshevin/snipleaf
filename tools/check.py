@@ -11,7 +11,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from apple_signing import verify_development
+from apple_signing import signing_request, verify_development
 from native import MARKI, REVISION, ROOT, TARGETS, VERSION, archive_name, binary, current, gradle, options, package_doc, suffix
 
 
@@ -20,15 +20,16 @@ def require(value, message):
         raise SystemExit(message)
 
 
-def check_archives(targets, development=False):
-    dist = ROOT / "dist" / ("development" if development else VERSION)
+def check_archives(targets, mac_signing=None):
     for target in targets:
+        apple = target == "macos"
+        development = apple and mac_signing is not None
+        dist = ROOT / "dist" / ("development" if development else VERSION)
         label = TARGETS[target][1]
         name = archive_name(target, development)
         archive_path = dist / name
         hexdigest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
         require((dist / (name + ".sha256")).read_text().strip() == f"{hexdigest}  {name}", f"Bad digest {name}")
-        apple = target == "macos"
         folder = dist / ("Pinleaf.app" if apple else "Pinleaf-" + label)
         contents = folder / "Contents/Resources" if apple else folder
         expected = {(folder.name if apple else "Pinleaf") + "/" + f.relative_to(folder).as_posix(): f.read_bytes()
@@ -67,7 +68,7 @@ def check_archives(targets, development=False):
                         subprocess.run(["ditto", "-x", "-k", archive_path, unpacked], check=True)
                         bundle = Path(unpacked) / "Pinleaf.app"
                         if development:
-                            verify_development(bundle)
+                            verify_development(bundle, mac_signing)
                         else:
                             subprocess.run(["codesign", "--verify", "--deep", "--strict", bundle], check=True)
                         # This entry returns before any AppKit, hotkey or clipboard setup.
@@ -113,11 +114,14 @@ def main():
     parser.add_argument("--all", action="store_true", help="Also link (but do not run) the two cross targets")
     parser.add_argument("--archives", action="store_true", help="Verify existing dist/ archives")
     parser.add_argument("--archives-only", action="store_true", help="Skip compilation, verify archives only")
-    parser.add_argument("--apple-development", action="store_true", help="Check the Xcode-signed macOS app")
+    signing = parser.add_mutually_exclusive_group()
+    signing.add_argument("--apple-development", action="store_const", const="auto",
+                         help="Check the Xcode-signed macOS app")
+    signing.add_argument("--ad-hoc", action="store_true", help="Check the ad hoc macOS archive")
     args = parser.parse_args()
     host = current()
-    if args.apple_development and (host != "macos" or args.all or not (args.archives or args.archives_only)):
-        parser.error("Use --apple-development on macOS with --archives or --archives-only, without --all")
+    if (args.apple_development or args.ad_hoc) and (host != "macos" or not (args.archives or args.archives_only)):
+        parser.error("Use signing options on macOS with --archives or --archives-only")
     targets = list(TARGETS) if args.all else [host]
     if not args.archives_only:
         if args.all and host != "linux" and not args.linux_sysroot:
@@ -138,7 +142,8 @@ def main():
         if host == "macos":
             hidden_mac(args, out, env)
     if args.archives or args.archives_only:
-        check_archives(targets, args.apple_development)
+        request = signing_request(ROOT, args.apple_development, args.ad_hoc) if host == "macos" else None
+        check_archives(targets, request)
 
 
 if __name__ == "__main__":

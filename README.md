@@ -75,16 +75,18 @@ Linux 或 Windows 本机使用对应任务，Windows 使用 `gradlew.bat` 与 `p
 
 ### 用 Xcode 的开发证书签名
 
-在本机日常使用时，先退出旧版，再打开 `dist/development/Pinleaf.app`。这个位置在更新版本时保持不变。切换签名后，系统可能要求重新授权截屏。授权是否沿用由 macOS 决定。
+本机已在项目根目录的 `local.properties` 中设置 `pinleaf.appleDevelopmentIdentity`。普通打包和三端打包会默认使用该证书签署 macOS 应用，归档检查也会核对同一指纹。日常使用请退出旧版，打开固定位置的 `dist/development/Pinleaf.app`。切换签名后是否需要重新授权截屏由 macOS 决定。
 
 ```sh
-python3 -B tools/package.py macos --apple-development
-python3 -B tools/check.py --archives-only --apple-development
+python3 -B tools/package.py macos
+python3 -B tools/check.py --archives-only
 ```
 
-脚本通过 `xcrun codesign` 使用钥匙串中已有的 Apple Development 身份，保留应用标识。第一次构建如有多张有效证书，用 `security find-identity -v -p codesigning` 选择，并在 `--apple-development` 后加完整的 40 位证书指纹。以后自动匹配已签名副本所用的证书。找不到有效匹配时停止并保留旧副本，不会自动换证或退回临时签名。主动换证前，先将旧开发版移到别处。
+脚本通过 `xcrun codesign` 使用已有的 Apple Development 身份。若证书不可用，或现有开发版的签名与配置不符，打包会停止并保留旧副本。清空 `dist/` 后依然使用本地配置。若主动换证，请先移走旧开发版，再更新配置。
 
-开发签名包包含开发者证书的公开身份信息，仅供本机开发使用。打包不导出私钥、不配置开发者账号、不上传公证。原有标准打包命令继续使用临时签名，输出到独立的版本目录。
+其他检出可用 `security find-identity -v -p codesigning` 查看可用身份。在不纳入 Git 的 `local.properties` 中添加一行 `pinleaf.appleDevelopmentIdentity=证书的40位SHA1指纹` 即可指定默认值。未配置的检出沿用临时签名，可用 `--apple-development` 显式选择开发签名。需要临时签名时，在打包和归档检查命令中都加 `--ad-hoc`，仅影响本次操作，输出到版本目录。
+
+开发签名包包含开发者证书的公开身份信息，仅供本机开发使用。打包不导出私钥、不配置开发者账号、不上传公证。
 
 ### 在 Apple Silicon 上一次构建三端
 
@@ -95,7 +97,8 @@ export LINUX_SYSROOT="$PWD/tmp/linux-sdk"
 python3 -B tools/check.py --all --offline
 python3 -B tools/package.py all --offline
 python3 -B tools/check.py --all --archives-only
-(cd dist/0.3.0 && shasum -a 256 -c *.sha256)
+(cd dist/0.3.0 && shasum -a 256 -c *linux*.sha256 *windows*.sha256)
+(cd dist/development && shasum -a 256 -c *.sha256)
 ```
 
 `--all` 会在当前系统上运行本机测试，并交叉链接其他目标的测试二进制和最小宿主。其他系统的运行结果与具体复验方式另见[验收记录](VERIFICATION.md)。

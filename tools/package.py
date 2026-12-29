@@ -12,7 +12,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from apple_signing import APP_ID, development_identity, matches, verify_development
+from apple_signing import APP_ID, development_identity, signing_request, verify_development
 from native import ROOT, KOTLIN, MARKI, TARGETS, VERSION, archive_name, binary, current, gradle, options, package_doc, suffix
 
 PACKAGING = ROOT / "packaging"
@@ -147,9 +147,7 @@ def create_bundle(target, stage, identity=None):
         subprocess.run(["xcrun", "codesign", "--force", "--sign", identity or "-", "--timestamp=none", folder],
                        check=True)
         if identity:
-            verify_development(folder)
-            if not matches(folder, identity):
-                raise SystemExit("Unexpected development certificate. Previous bundle retained.")
+            verify_development(folder, identity)
         else:
             subprocess.run(["codesign", "--verify", "--deep", "--strict", folder], check=True)
     return folder
@@ -179,8 +177,10 @@ def archive(target, folder, development=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=[*TARGETS, "all"], nargs="?", default=current())
-    parser.add_argument("--apple-development", nargs="?", const="auto", metavar="SHA1",
-                        help="Build the local macOS development app and reuse its Xcode certificate")
+    signing = parser.add_mutually_exclusive_group()
+    signing.add_argument("--apple-development", nargs="?", const="auto", metavar="SHA1",
+                         help="Use Apple Development (default with a local Pinleaf certificate)")
+    signing.add_argument("--ad-hoc", action="store_true", help="Use an ad hoc macOS signature for this build only")
     options(parser)
     args = parser.parse_args()
     selected = list(TARGETS) if args.platform == "all" else [args.platform]
@@ -188,20 +188,25 @@ def main():
         parser.error("Use an Apple Silicon Mac for AppKit, iconutil and codesign")
     if "linux" in selected and current() != "linux" and not args.linux_sysroot:
         parser.error("Provide --linux-sysroot for a Linux cross build")
-    if args.apple_development is not None and selected != ["macos"]:
-        parser.error("--apple-development requires the macos target")
-    development = args.apple_development is not None
-    dist = ROOT / "dist" / ("development" if development else VERSION)
-    identity = development_identity(args.apple_development, dist / "Pinleaf.app") if development else None
+    identity = None
+    if "macos" in selected:
+        request = signing_request(ROOT, args.apple_development, args.ad_hoc)
+        if request is not None:
+            identity = development_identity(request, ROOT / "dist/development/Pinleaf.app")
+    elif args.apple_development is not None or args.ad_hoc:
+        parser.error("Signing options require a macOS target")
     render_icons(args)
     tasks = ["linkReleaseExecutable" + suffix(t) for t in selected]
     if "windows" in selected:
         tasks.insert(0, "-PwindowsResources=" + str(win_resource()))
     gradle(args, *tasks)
-    dist.mkdir(parents=True, exist_ok=True)
     for target in selected:
+        signer = identity if target == "macos" else None
+        development = signer is not None
+        dist = ROOT / "dist" / ("development" if development else VERSION)
+        dist.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=dist) as tmp:
-            folder = create_bundle(target, Path(tmp), identity)
+            folder = create_bundle(target, Path(tmp), signer)
             package = archive(target, folder, development)
             checksum = digest(package)
             dest = dist / folder.name
