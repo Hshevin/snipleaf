@@ -1,4 +1,4 @@
-# Pinleaf 0.4.0
+# Pinleaf 0.4.1
 
 原生桌面截图和贴图工具。菜单栏或托盘常驻，框选后只显示一条工具栏。回车或双击复制，按 **P** 贴到桌面，按 **S** 另存 PNG。所有图像在本机处理。
 
@@ -7,6 +7,12 @@
 ![隔离的 X11 桌面中，Pinleaf 选区下方的浮动工具条和箭头标注](docs/selection.png)
 
 上图来自隔离桌面中实际运行的 Pinleaf。底图是本项目绘制的测试卡。[从贴图复制的结果](docs/confirmed.png)只包含原始选区和箭头。
+
+## macOS 0.4.1 修复
+
+从菜单栏或快捷键打开截图后，框选前就可以按 Esc 取消。截图面板自身获得键盘焦点时也会转发按键。输入法组字和调色面板仍优先处理各自的取消操作。
+
+0.4.1 仅更新 macOS。为保留正在运行的 0.4.0，开发签名版在验签通过后输出到单独的版本目录。请确认修复版已生成，再保存需要的贴图、从菜单退出旧版并打开修复版。Windows 和 Linux 仍使用 0.4.0。
 
 ## 0.4.0 的贴图操作
 
@@ -28,13 +34,13 @@
 
 | 平台 | 本地成品 | 区域截图 | 贴图或找回 |
 | --- | --- | --- | --- |
-| Apple Silicon，macOS 14+，开发签名版 | `dist/development/Pinleaf.app` | ⌃⌥A | ⌃⌥V |
-| Apple Silicon，macOS 14+，可选临时签名版（需指定 `--ad-hoc` 构建） | `dist/0.4.0/Pinleaf.app` | ⌃⌥A | ⌃⌥V |
+| Apple Silicon，macOS 14+，0.4.1 开发签名版（验签后） | `dist/0.4.1/development/Pinleaf.app` | ⌃⌥A | ⌃⌥V |
+| Apple Silicon，macOS 14+，可选临时签名版（需指定 `--ad-hoc` 构建） | `dist/0.4.1/Pinleaf.app` | ⌃⌥A | ⌃⌥V |
 | Windows x64 | `dist/0.4.0/Pinleaf-windows-x64/Pinleaf.exe` | Ctrl+Alt+A | Ctrl+Alt+V |
 | Linux x64，X11 | `dist/0.4.0/Pinleaf-linux-x64/pinleaf` | Ctrl+Alt+A | Ctrl+Alt+V |
 | Linux x64，Wayland 或 XWayland | 同上 | 小入口或 `--capture` | 小入口或 `--paste` |
 
-- Windows 和 Linux 包按版本放在 `dist/0.4.0/`。macOS 开发签名版复用 `dist/development/Pinleaf.app`，同目录的压缩包带版本号。上一版开发签名应用另存于 `dist/0.3.0/development/Pinleaf.app`。升级前先从菜单退出已有程序，避免快捷键或单实例转发仍指向旧版。
+- Windows 和 Linux 包按版本放在 `dist/0.4.0/`。macOS 0.4.0 开发签名版保留在 `dist/development/Pinleaf.app`，同目录的压缩包带版本号。
 - 首次运行请看取景框叶片图标。左键截图，中键从剪贴板贴图，右键打开菜单。贴图快捷键会优先找回刚关闭的贴图。快捷键冲突时程序会尝试备用组合，菜单显示实际按键。可换到其他预设或停用全局快捷键。没有传统托盘的 Linux 桌面使用紧凑的三按钮入口。
 - macOS 首次主动截图会申请系统录屏权限。没有权限时可以继续用剪贴板贴图。Wayland 需要[系统截图门户](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html)及对应后端。置顶、定位和透明度受窗口管理器或合成器支持程度限制。
 - 可执行程序支持 `--capture`、`--paste` 和 `--help`。Linux 和 Windows 在可识别常驻实例时将前两种请求交给已有进程。Linux 随包的 desktop 文件供可选的桌面集成，假定 pinleaf 已在 PATH 中。解压直接运行二进制即可。
@@ -82,7 +88,7 @@ Linux 或 Windows 本机使用对应任务，Windows 使用 `gradlew.bat` 与 `p
 
 ### 用 Xcode 的开发证书签名
 
-本机已在项目根目录的 `local.properties` 中设置 `pinleaf.appleDevelopmentIdentity`。普通打包和三端打包会默认使用该证书签署 macOS 应用，归档检查也会核对同一指纹。日常使用请退出旧版，打开固定位置的 `dist/development/Pinleaf.app`。切换签名后是否需要重新授权截屏由 macOS 决定。
+本机已在项目根目录的 `local.properties` 中设置 `pinleaf.appleDevelopmentIdentity`。普通打包和三端打包会默认使用该证书签署 macOS 应用，归档检查也会核对同一指纹。常规打包会更新 `dist/development/Pinleaf.app`，请先退出该副本。本次 0.4.1 使用独立构建目录，单独保留修复版。切换签名后是否需要重新授权截屏由 macOS 决定。
 
 ```sh
 python3 -B tools/package.py macos
@@ -104,7 +110,7 @@ export LINUX_SYSROOT="$PWD/tmp/linux-sdk"
 python3 -B tools/check.py --all --offline
 python3 -B tools/package.py all --offline
 python3 -B tools/check.py --all --archives-only
-(cd dist/0.4.0 && shasum -a 256 -c *linux*.sha256 *windows*.sha256)
+(cd dist/0.4.1 && shasum -a 256 -c *linux*.sha256 *windows*.sha256)
 (cd dist/development && shasum -a 256 -c *.sha256)
 ```
 

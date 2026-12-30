@@ -1,3 +1,22 @@
+# Pinleaf 0.4.1 macOS 专项验收
+
+2026 年 12 月 30 日。本次只更新 macOS 截图窗口。应用提交为 `581973298fadeb7ae4f866802ebe93771313ae54`。MarkI 版本和嵌入接口 `captureRegion` 保持不变。Windows、Linux 沿用下方的 0.4.0 成品和验收记录。
+
+## 框选前按 Esc
+
+[macOS 窗口适配](core/src/nativeInterop/cinterop/macos.m)直接把按键送到 Pinleaf 的编辑器。旧版仅从截图视图接收普通按键。当 AppKit 的第一响应者是面板本身时，向面板派发 Esc 没有产生取消事件。用只链接系统框架的隐藏面板复现了差异。旧的验证直接调用视图，还紧接着主动取消会话，无法可靠发现这个问题。
+
+修复版先设置键盘响应视图，再显示窗口并请求激活。后台菜单栏应用在用户主动截图并取得冻结画面后请求前台焦点。激活延后时进行一次焦点检查。面板自身接到按键和 AppKit 的取消命令时，交回截图编辑器处理。没有注册全局 Esc，没有增加键盘监听或权限。
+
+- [面板回归测试](core/src/hiddenMacTest/kotlin/io/github/hshevin/pinleaf/HiddenOverlayTest.kt)经过 `NSPanel.sendEvent`。旧代码在未点击且第一响应者为面板时未关闭覆盖层。修复后，首次点击前、拖动中、选区确定后均能单独取消。清理覆盖层后只交付一次取消结果，复制与保存均不得发生。
+- [调色测试](src/hiddenMacTest/kotlin/pinleaf/InkOverlayTest.kt)验证第一次 Esc 只放弃调色草稿，再按 P 可正常贴图。另以模拟前台激活的应用和隐藏窗口检查延迟激活，不在隐藏或已关闭状态重新请求焦点。
+- `python3 -B tools/check.py --offline` 在 Apple Silicon 上运行 Core 32 项、应用 21 项和隐藏面板 6 项，全部通过。没有使用私人桌面、共享剪贴板或真实的全局热键。用户前台应用与菜单栏之间的实际焦点切换仍待实机确认。
+- `sh tools/verify-core.sh bbdceca2ee95d00753bf287cab3460e228c4a0a3` 用旧框架无缓存链接独立的三端最小宿主并核对入口。没有操作 Rhenium 工程。
+
+0.4.1 的 macOS 包在本项目下单独构建，沿用项目指定的 Apple Development 证书。为避免影响使用中的 0.4.0，独立构建在归档验签和 `--help` 通过后才将文件移至 `dist/0.4.1/development/`。原来的 `dist/development/Pinleaf.app` 保持不变。
+
+---
+
 # Pinleaf 0.4.0 本地验收
 
 2026 年 12 月 29 日。应用提交为 `3919c0be0a8fe60503e2cc3744f2a635639d18df`，验证脚本更新至 `77b28e7`。构建使用 Kotlin/Native 2.2.21 和 MarkI `603f613ceeae1ae4c8ca74d34e86965fd6654539`。本版完成[操作核对表](docs/FEATURES.md)中的拖边缩放和鼠标穿透。上版的用例、交付文件和签名记录见 [0.3.0 验收](docs/VERIFICATION-0.3.0.md)。
