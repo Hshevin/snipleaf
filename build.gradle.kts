@@ -1,7 +1,7 @@
 plugins { kotlin("multiplatform") }
 
 group = "io.github.hshevin"
-version = "0.4.0"
+version = "0.4.1"
 
 val bindings = file("src/nativeInterop/cinterop")
 val linuxRoot = providers.gradleProperty("linuxSysroot").orNull?.let { file(it).absolutePath }.orEmpty()

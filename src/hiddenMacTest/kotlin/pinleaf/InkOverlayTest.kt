@@ -30,7 +30,7 @@ class InkOverlayTest {
         assertFalse(window.visible)
         val view = assertNotNull(window.contentView)
         fun key(chars: String, code: UShort) {
-            view.keyDown(assertNotNull(NSEvent.keyEventWithType(NSEventTypeKeyDown, NSMakePoint(0.0, 0.0),
+            window.sendEvent(assertNotNull(NSEvent.keyEventWithType(NSEventTypeKeyDown, NSMakePoint(0.0, 0.0),
                 0u, NSProcessInfo.processInfo.systemUptime, window.windowNumber, null, chars, chars, false, code)))
         }
         fun mouse(at: Pt, down: Boolean) {
@@ -68,6 +68,7 @@ class InkOverlayTest {
         key("g", 5u)
         paint()
         assertEquals(Rgba(32, 82, 164, 128), panel.draft)
+        assertTrue(window.makeFirstResponder(null))
         key("\u001b", 53u)
         assertFalse(panel.accepted!!)
         assertTrue(results.isEmpty())

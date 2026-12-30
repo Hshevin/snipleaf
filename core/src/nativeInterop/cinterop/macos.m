@@ -42,6 +42,15 @@ static NSString *keyName(NSEvent *e) {
     }
 }
 
+@interface PinleafRegionView : NSView <NSTextFieldDelegate, NSWindowDelegate>
+@property int token;
+@property NSTrackingArea *tracking;
+@property NSTextField *input;
+@property BOOL channel;
+- (void)editAt:(NSPoint)point size:(CGFloat)size initial:(NSString *)initial width:(CGFloat)fieldWidth;
+- (void)endInput:(BOOL)accept;
+@end
+
 @interface PinleafRegionPanel : NSPanel
 @end
 @implementation PinleafRegionPanel
@@ -51,15 +60,19 @@ static NSString *keyName(NSEvent *e) {
     // The frozen screen includes the physical menu bar and Dock.
     return frameRect;
 }
-@end
 
-@interface PinleafRegionView : NSView <NSTextFieldDelegate, NSWindowDelegate>
-@property int token;
-@property NSTrackingArea *tracking;
-@property NSTextField *input;
-@property BOOL channel;
-- (void)editAt:(NSPoint)point size:(CGFloat)size initial:(NSString *)initial width:(CGFloat)fieldWidth;
-- (void)endInput:(BOOL)accept;
+// AppKit may give the borderless panel itself first responder during activation.
+// Keep shortcuts local to this panel and leave the field editor and IME in charge of text.
+- (void)keyDown:(NSEvent *)event {
+    PinleafRegionView *view = (PinleafRegionView *)self.delegate;
+    if (view && self.firstResponder == self && !view.input) [view keyDown:event];
+    else [super keyDown:event];
+}
+
+- (void)cancelOperation:(id)sender {
+    PinleafRegionView *view = (PinleafRegionView *)self.delegate;
+    if (view && !view.input) emitRegion(view.token, RG_KEY, .text = "escape");
+}
 @end
 
 @implementation PinleafRegionView
@@ -215,6 +228,9 @@ static NSString *keyName(NSEvent *e) {
 }
 
 
+- (void)windowDidBecomeKey:(NSNotification *)notification {
+    if (!_input && self.window.firstResponder == self.window) [self.window makeFirstResponder:self];
+}
 - (void)windowDidResignKey:(NSNotification *)notification { emitRegion(_token, RG_CANCEL_DRAG); }
 - (BOOL)windowShouldClose:(NSWindow *)sender { emitRegion(_token, RG_CANCEL); return NO; }
 @end
@@ -287,6 +303,15 @@ static CGImageRef testImage(void) CF_RETURNS_RETAINED {
     if (_panel && !_hidden) emitRegion(_token, RG_BLUR);
 }
 
+// A status item or hotkey can open the overlay while another app is still active.
+// Finish this one focus request after activation, without taking focus on later switches.
+- (void)activated:(NSNotification *)notification {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSApplicationDidBecomeActiveNotification object:NSApp];
+    if (self != active || _hidden || _interrupted || !_panel.visible || NSApp.modalWindow) return;
+    NSWindow *key = NSApp.keyWindow;
+    if (!key || key == _previous) [_panel makeKeyWindow];
+}
+
 - (void)show:(NSRect)frame {
     PinleafRegionPanel *panel = [[PinleafRegionPanel alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless
         backing:NSBackingStoreBuffered defer:NO];
@@ -295,6 +320,7 @@ static CGImageRef testImage(void) CF_RETURNS_RETAINED {
     panel.title = @"Pinleaf · 截图";
     panel.releasedWhenClosed = NO;
     panel.restorable = NO;
+    panel.becomesKeyOnlyIfNeeded = NO;
     panel.hidesOnDeactivate = NO;
     panel.hasShadow = NO;
     panel.opaque = YES;
@@ -310,13 +336,18 @@ static CGImageRef testImage(void) CF_RETURNS_RETAINED {
     panel.delegate = view;
     panel.initialFirstResponder = view;
     [panel setFrame:frame display:NO];
+    [panel makeFirstResponder:view];
 #ifdef PINLEAF_HIDDEN_TEST
     panel.ignoresMouseEvents = YES;
-    [panel makeFirstResponder:view];
 #else
-    [NSApp activate];
+    if (!NSApp.active) [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(activated:)
+        name:NSApplicationDidBecomeActiveNotification object:NSApp];
     [panel makeKeyAndOrderFront:nil];
-    [panel makeFirstResponder:view];
+    // Pinleaf has no main window. Only request foreground activation after the
+    // user's frame has been frozen and its keyboard target is ready for Esc.
+    if (!NSApp.active && NSApp.activationPolicy == NSApplicationActivationPolicyAccessory)
+        [NSApp activateIgnoringOtherApps:YES];
+    else [NSApp activate];
     [NSCursor.crosshairCursor set];
 #endif
 }

@@ -96,11 +96,11 @@ class HiddenOverlayTest {
     @Test fun realCallbackChannelCancelsOrDeniesExactlyOnce() {
         val events = mutableListOf<CaptureResult>()
         val source = pattern(800, 500)
-        val session = captureRegion(frozen = source) { events += it }
+        captureRegion(frozen = source) { events += it }
         pump()
         val panel = app.windows.filterIsInstance<NSPanel>().single { it.title == "Pinleaf · 截图" && it.delegate != null }
-        panel.contentView!!.key("\u001b", 53u)
-        session.cancel()
+        panel.escape()
+        assertNull(panel.delegate)
         pump()
         assertTrue(source.isClosed)
         assertSame(CaptureResult.Cancelled, events.single())
@@ -108,6 +108,51 @@ class HiddenOverlayTest {
         pump()
         assertIs<CaptureResult.PermissionDenied>(events[1])
         assertEquals(2, events.size)
+    }
+
+    private fun NSPanel.escape() {
+        sendEvent(assertNotNull(NSEvent.keyEventWithType(NSEventTypeKeyDown, NSMakePoint(0.0, 0.0),
+            0u, NSProcessInfo.processInfo.systemUptime, windowNumber, null, "\u001b", "\u001b", false, 53u)))
+    }
+
+    @Test fun desktopEscapeSurvivesPanelFocusAndCancelsOnlyOnce() {
+        val original = app.keyWindow
+        val tools = DesktopTools(save = { fail("Unexpected save") }, copy = { fail("Unexpected copy") })
+        for (stage in listOf("ready", "before first click", "dragging", "selected", "cancel command")) {
+            val events = mutableListOf<CaptureResult>()
+            pinleaf_test_next_cgimage()
+            val session = captureForDesktop(tools) { events += it }
+            pump()
+            val panel = app.windows.filterIsInstance<NSPanel>().single { it.title == "Pinleaf · 截图" && it.delegate != null }
+            assertFalse(panel.visible)
+            val view = assertNotNull(panel.contentView)
+            try {
+                assertEquals(view, panel.firstResponder)
+                assertFalse(panel.becomesKeyOnlyIfNeeded)
+                if (stage == "dragging" || stage == "selected") {
+                    view.mouse(NSEventTypeLeftMouseDown, 20.0, 40.0)
+                    if (stage == "selected") view.mouse(NSEventTypeLeftMouseUp, 360.0, 240.0)
+                }
+                when (stage) {
+                    "ready" -> panel.escape()
+                    "cancel command" -> assertTrue(view.tryToPerform(NSSelectorFromString("cancelOperation:"), null))
+                    else -> {
+                        // During a focus transition the panel itself may be first responder.
+                        assertTrue(panel.makeFirstResponder(null))
+                        assertEquals(panel, panel.firstResponder)
+                        panel.escape()
+                    }
+                }
+                assertNull(panel.delegate, "Esc did not close the panel at stage $stage")
+            } finally {
+                if (panel.delegate != null) session.cancel() // Only clean up after a failed assertion.
+            }
+            assertTrue(events.isEmpty())
+            pump()
+            assertSame(CaptureResult.Cancelled, events.single())
+            assertNull(tools.placement)
+            assertEquals(original, app.keyWindow)
+        }
     }
 
     @Test fun cgImageConversionAndDoubleClickPreserveEveryPixel() {

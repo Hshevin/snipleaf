@@ -1,4 +1,4 @@
-# Pinleaf 0.4.0 快速使用
+# Pinleaf 0.4.1 快速使用
 
 解压后运行 macOS 的 **Pinleaf.app**、Windows 的 **Pinleaf.exe** 或 Linux 的 **pinleaf**，无需安装。
 
