@@ -13,7 +13,9 @@
 - `python3 -B tools/check.py --offline` 在 Apple Silicon 上运行 Core 32 项、应用 21 项和隐藏面板 6 项，全部通过。没有使用私人桌面、共享剪贴板或真实的全局热键。用户前台应用与菜单栏之间的实际焦点切换仍待实机确认。
 - `sh tools/verify-core.sh bbdceca2ee95d00753bf287cab3460e228c4a0a3` 用旧框架无缓存链接独立的三端最小宿主并核对入口。没有操作 Rhenium 工程。
 
-0.4.1 的 macOS 包在本项目下单独构建，沿用项目指定的 Apple Development 证书。为避免影响使用中的 0.4.0，独立构建在归档验签和 `--help` 通过后才将文件移至 `dist/0.4.1/development/`。原来的 `dist/development/Pinleaf.app` 保持不变。
+0.4.1 已使用项目指定的 Apple Development 证书签名，独立应用位于 `dist/0.4.1/development/Pinleaf.app`。解压后的应用通过严格验签和 `--help` 检查。0.4.0 与 0.4.1 的证书指纹和指定要求一致，两版均通过对方的要求校验。原有 `dist/development/` 目录中的 26 个文件逐一核对 SHA-256，均未改变。
+
+`Pinleaf-0.4.1-macos-arm64-development.zip` 的 SHA-256 为 `111223ef115ffb31354f567299108f1cfe293199f0948efa306f5b375dd90644`。
 
 ---
 

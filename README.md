@@ -12,7 +12,7 @@
 
 从菜单栏或快捷键打开截图后，框选前就可以按 Esc 取消。截图面板自身获得键盘焦点时也会转发按键。输入法组字和调色面板仍优先处理各自的取消操作。
 
-0.4.1 仅更新 macOS。为保留正在运行的 0.4.0，开发签名版在验签通过后输出到单独的版本目录。请确认修复版已生成，再保存需要的贴图、从菜单退出旧版并打开修复版。Windows 和 Linux 仍使用 0.4.0。
+0.4.1 仅更新 macOS。修复版已签名并单独存放。请先保存需要的贴图，从菜单退出旧版，再打开下表中的 0.4.1。Windows 和 Linux 仍使用 0.4.0。
 
 ## 0.4.0 的贴图操作
 
@@ -34,7 +34,7 @@
 
 | 平台 | 本地成品 | 区域截图 | 贴图或找回 |
 | --- | --- | --- | --- |
-| Apple Silicon，macOS 14+，0.4.1 开发签名版（验签后） | `dist/0.4.1/development/Pinleaf.app` | ⌃⌥A | ⌃⌥V |
+| Apple Silicon，macOS 14+，0.4.1 开发签名版 | `dist/0.4.1/development/Pinleaf.app` | ⌃⌥A | ⌃⌥V |
 | Apple Silicon，macOS 14+，可选临时签名版（需指定 `--ad-hoc` 构建） | `dist/0.4.1/Pinleaf.app` | ⌃⌥A | ⌃⌥V |
 | Windows x64 | `dist/0.4.0/Pinleaf-windows-x64/Pinleaf.exe` | Ctrl+Alt+A | Ctrl+Alt+V |
 | Linux x64，X11 | `dist/0.4.0/Pinleaf-linux-x64/pinleaf` | Ctrl+Alt+A | Ctrl+Alt+V |
