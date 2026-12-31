@@ -12,7 +12,8 @@ sealed interface Effect {
     data object QuickSave : Effect
     data class Color(val value: String) : Effect
     data class Recall(val step: Int) : Effect
-    data class Input(val at: Pt, val size: Double, val initial: String = "", val fieldWidth: Double = 0.0) : Effect
+    data class Input(val at: Pt, val size: Double, val initial: String = "", val fieldWidth: Double = 0.0,
+        val hint: String? = null) : Effect
 }
 
 data class Mods(val shift: Boolean = false, val primary: Boolean = false, val alt: Boolean = false)
@@ -39,6 +40,7 @@ private sealed class Drag {
     class Adjust(val start: Pt, val before: Crop, val edge: Edge?) : Drag()
     class Ink(val points: MutableList<Pt>) : Drag()
     class Press(val button: Button?, val shift: Boolean) : Drag()
+    data object Host : Drag()
     class Edit(val frame: MarkFrame, val grip: Int, val start: Pt, var preview: Mark = frame.mark) : Drag()
 }
 
@@ -46,6 +48,7 @@ private sealed class Drag {
 class Editor(val source: RasterImage, width: Double, height: Double, initial: Style = Style(),
     val confirmLabel: String? = null,
     private val colorPanel: ((Rgba) -> ColorPanel)? = null,
+    internal val host: HostBar? = null,
 ) : AutoCloseable {
     val extent = Crop(0, 0, source.width, source.height)
     var view = Viewport(extent, Rect(0.0, 0.0, width, height))
@@ -69,6 +72,8 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
     private var drag: Drag? = null
     private var typing: Pt? = null
     private var rewriting = false
+    /** The native field holds text for the host. The strip stays in view behind it. */
+    private var noting = false
     private val history = MarkHistory()
     private val vertices = mutableListOf<Pt>()
     private var hoverVertex: Pt? = null
@@ -109,9 +114,13 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
         }
         return (drag as? Drag.Ink)?.let { mark(it.points) }
     }
-    private class Layout(val view: Viewport, val crop: Crop, val palette: Boolean, label: String?, custom: Boolean) {
-        val bar = Toolbar.layout(view.bounds, view.display(crop), palette, label, custom)
-        val badge = SizeBadge(view, crop, bar)
+    private class Layout(val view: Viewport, val crop: Crop, val palette: Boolean, label: String?, custom: Boolean, host: HostBar?) {
+        val size = host?.size
+        val tools = host?.tools != false
+        private val area = view.display(crop)
+        val strip = size?.let { Toolbar.place(Toolbar.safe(view.bounds), area, it.x, it.y) }?.also { host?.place(it, view.bounds) }
+        val bar = if (tools) Toolbar.layout(view.bounds, area, palette, label, custom, strip) else null
+        val badge = SizeBadge(view, crop, bar, strip)
     }
 
     private var lastLayout: Layout? = null
@@ -119,11 +128,13 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
         val area = crop ?: return null
         if (adjusting || drawing || typing != null || hideTools || picker != null) return null
         val cached = lastLayout
-        if (cached != null && cached.view === view && cached.crop == area && cached.palette == palette) return cached
-        return Layout(view, area, palette, confirmLabel, colorPanel != null).also { lastLayout = it }
+        if (cached != null && cached.view === view && cached.crop == area && cached.palette == palette &&
+            (host == null || cached.size == host.size && cached.tools == host.tools)) return cached
+        return Layout(view, area, palette, confirmLabel, colorPanel != null, host).also { lastLayout = it }
     }
 
     val toolbar: Toolbar? get() = layout()?.bar
+    internal val strip: Rect? get() = layout()?.strip
     internal val badge: SizeBadge? get() {
         val area = crop ?: return null
         if (drawing || typing != null || hideTools || picker != null) return null
@@ -137,7 +148,8 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
         if (to == pointer) return false
         if (magnifying || vertices.isNotEmpty() || copied) return true
         val info = layout() ?: return false
-        return pointer?.let(info.bar::hit) != info.bar.hit(to) || info.badge.at(pointer) != info.badge.at(to)
+        if (host != null && (host.cursor(to) != null || pointer?.let(host::cursor) != null)) return true
+        return pointer?.let { info.bar?.hit(it) } != info.bar?.hit(to) || info.badge.at(pointer) != info.badge.at(to)
     }
     internal val mosaic = MosaicCache(source)
 
@@ -153,6 +165,7 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
         if (moving != null) return moving.edge?.cursor ?: Cursor.GRAB
         if (drag is Drag.Edit) return Cursor.GRAB
         if (drag is Drag.Ink || drag is Drag.Select) return Cursor.CROSS
+        if (strip != null) host?.cursor(p)?.let { return it }
         val bar = toolbar
         if (bar != null && bar.covers(p)) return if (bar.hit(p) != null) Cursor.HAND else Cursor.ARROW
         val box = selection ?: return Cursor.CROSS
@@ -174,7 +187,7 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
     }
 
     fun down(p: Pt, twice: Boolean = false, secondary: Boolean = false, mods: Mods = Mods()): Effect {
-        if (typing != null) return Effect.None
+        if (typing != null || noting) return Effect.None
         picker?.let {
             if (secondary) return key("escape")
             it.down(p)
@@ -186,6 +199,10 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
         pointer = at
         keyboard = null
         copied = false
+        if (strip != null && host?.down(at) == true) {
+            drag = Drag.Host
+            return Effect.None
+        }
         val bar = toolbar
         if (bar != null && bar.covers(at)) {
             drag = Drag.Press(bar.hit(at), mods.shift)
@@ -326,6 +343,7 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
                     hoverVertex = null
                 } else mark(d.points)?.let(history::add)
             }
+            Drag.Host -> return hosted(checkNotNull(host).up(p))
             is Drag.Press -> if (d.button != null && toolbar?.hit(p) == d.button)
                 return activate(d.button, d.shift || mods.shift)
             else -> Unit
@@ -339,6 +357,7 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
         when (val d = drag) {
             is Drag.Select -> crop = d.before
             is Drag.Adjust -> crop = d.before
+            Drag.Host -> host?.interrupt()
             else -> Unit
         }
         drag = null
@@ -389,7 +408,16 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
         }
     }
 
-    internal fun finishInput(text: String?): Effect {
+    private fun hosted(effect: Effect): Effect {
+        if (effect is Effect.Input) noting = true
+        return effect
+    }
+
+    internal fun finishInput(text: String?, entered: Boolean = false): Effect {
+        if (noting) {
+            noting = false
+            return hosted(checkNotNull(host).text(text, entered))
+        }
         commitText(text)
         return if (picker == null && text == null && confirmLabel == null) Effect.Cancel else Effect.None
     }
@@ -467,13 +495,14 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
         when (item) {
             Action.UNDO -> if (vertices.isNotEmpty()) vertices.removeAt(vertices.lastIndex) else history.undo()
             Action.REDO -> history.redo()
-            Action.STYLE -> { hideTools = false; palette = !palette }
+            Action.STYLE -> { hideTools = false; host?.tools = true; palette = !palette }
             Action.COPY -> return Effect.Copy
             Action.SAVE -> return if (shift) Effect.QuickSave else Effect.Save
             Action.PIN -> return Effect.Pin
             else -> if (item.tool) {
                 history.select()
                 tool = if (item == tool) Action.MOVE else item
+                if (tool != Action.MOVE) host?.tools = true
             }
         }
         return Effect.None
@@ -509,8 +538,9 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
     }
 
     fun key(key: String, mods: Mods = Mods()): Effect {
-        if (typing != null) return Effect.None
+        if (typing != null || noting) return Effect.None
         picker?.let { return panelEffect(it, it.key(key, mods)) }
+        if (strip != null && drag == null) host?.key(key, mods)?.let { return hosted(it) }
         if (key == "escape") {
             if (palette && confirmLabel != null) { palette = false; keyboard = null; return Effect.None }
             return Effect.Cancel

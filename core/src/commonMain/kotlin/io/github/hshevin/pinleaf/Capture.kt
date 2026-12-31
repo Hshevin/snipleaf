@@ -3,8 +3,9 @@ package io.github.hshevin.pinleaf
 import io.github.hshevin.marki.*
 
 sealed interface CaptureResult {
-    /** Ownership of this independent physical-pixel image passes to the recipient. Call image.close(). */
-    class Confirmed(val image: RasterImage) : CaptureResult
+    /** Ownership of this independent physical-pixel image passes to the recipient. Call image.close().
+     * [area] is the selection in native desktop units, y increasing downwards. */
+    class Confirmed(val image: RasterImage, val area: Rect? = null) : CaptureResult
     data object Cancelled : CaptureResult
     class PermissionDenied(val message: String) : CaptureResult
     class Unavailable(val message: String) : CaptureResult
@@ -27,6 +28,13 @@ fun captureRegion(
     onResult: (CaptureResult) -> Unit,
 ): CaptureSession = launchCapture(confirmLabel.trim().ifEmpty { "确认" }, frozen, null, onResult)
 
+/** The same with the host's own strip. On a Mac this neither activates the host nor raises its windows. */
+fun captureRegion(
+    bar: HostBar,
+    frozen: RasterImage? = null,
+    onResult: (CaptureResult) -> Unit,
+): CaptureSession = launchCapture("确认", frozen, null, onResult, bar)
+
 /** Explicit opt-in for the standalone product. A save/copy failure keeps the live selection. */
 class DesktopTools(
     val save: (RasterImage) -> Boolean,
@@ -48,10 +56,10 @@ fun captureForDesktop(tools: DesktopTools, onResult: (CaptureResult) -> Unit): C
     launchCapture(null, null, tools, onResult)
 
 private fun launchCapture(
-    label: String?, frozen: RasterImage?, tools: DesktopTools?, onResult: (CaptureResult) -> Unit,
+    label: String?, frozen: RasterImage?, tools: DesktopTools?, onResult: (CaptureResult) -> Unit, bar: HostBar? = null,
 ): CaptureSession {
     MainLoop.start()
-    return CaptureRun(label, frozen, tools, nativeOverlay(), onResult, MainLoop::post).also { it.start() }
+    return CaptureRun(label, frozen, tools, nativeOverlay(), onResult, MainLoop::post, bar).also { it.start() }
 }
 
 internal interface OverlayHost {
@@ -70,7 +78,9 @@ internal class CaptureRun(
     private val host: OverlayHost,
     private var callback: ((CaptureResult) -> Unit)?,
     private val post: (() -> Unit) -> Unit,
+    private val bar: HostBar? = null,
 ) : CaptureSession {
+    val quiet get() = bar != null
     private var editor: Editor? = null
     private var live: Editor? = null
     private val recalled = mutableMapOf<Int, Editor>()
@@ -101,9 +111,10 @@ internal class CaptureRun(
         require(width > 0 && height > 0 && scale > 0)
         val image = frozen ?: source()
         frozen = null
+        skin = bar?.skin ?: Skin.Leaf
         this.origin = origin
         this.scale = scale
-        try { editor = Editor(image, width, height, tools?.style ?: Style(), label, tools?.colorPanel) }
+        try { editor = Editor(image, width, height, tools?.style ?: Style(), label, tools?.colorPanel, bar) }
         catch (error: Throwable) { image.close(); throw error }
         live = editor
         tools?.placement = null
@@ -166,13 +177,14 @@ internal class CaptureRun(
         if (tools == null && effect != Effect.Copy) return
         submitting = true
         val result = e.result()
+        val r = checkNotNull(e.selection)
+        val area = Rect(origin.x + scale * r.x, origin.y + scale * r.y, r.w * scale, r.h * scale)
         var handedOff = false
         try {
             val accepted = when {
                 tools == null -> true
                 effect == Effect.Pin -> {
-                    val r = checkNotNull(e.selection)
-                    tools.placement = Rect(origin.x + scale * r.x, origin.y + scale * r.y, r.w * scale, r.h * scale)
+                    tools.placement = area
                     true
                 }
                 // On Wayland the selecting window still needs focus when it claims the clipboard.
@@ -187,7 +199,7 @@ internal class CaptureRun(
             }
             if (accepted && active) {
                 handedOff = true
-                finish(CaptureResult.Confirmed(result))
+                finish(CaptureResult.Confirmed(result, area))
             }
         } finally {
             if (!handedOff) result.close()

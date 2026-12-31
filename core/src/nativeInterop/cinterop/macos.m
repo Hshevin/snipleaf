@@ -47,8 +47,9 @@ static NSString *keyName(NSEvent *e) {
 @property NSTrackingArea *tracking;
 @property NSTextField *input;
 @property BOOL channel;
-- (void)editAt:(NSPoint)point size:(CGFloat)size initial:(NSString *)initial width:(CGFloat)fieldWidth;
-- (void)endInput:(BOOL)accept;
+@property BOOL quiet;
+- (void)editAt:(NSPoint)point size:(CGFloat)size initial:(NSString *)initial width:(CGFloat)fieldWidth hint:(NSString *)hint;
+- (void)endInput:(BOOL)accept entered:(BOOL)entered;
 @end
 
 @interface PinleafRegionPanel : NSPanel
@@ -126,7 +127,7 @@ static NSString *keyName(NSEvent *e) {
 - (void)mouseDown:(NSEvent *)event {
     if (_input) {
         BOOL channel = _channel;
-        [self endInput:YES];
+        [self endInput:YES entered:NO];
         if (!channel || !self.window) return;
     }
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
@@ -140,7 +141,7 @@ static NSString *keyName(NSEvent *e) {
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
-    if (_input) [self endInput:YES];
+    if (_input) [self endInput:YES entered:NO];
     else emitRegion(_token, RG_KEY, .text = "secondary");
 }
 
@@ -179,7 +180,7 @@ static NSString *keyName(NSEvent *e) {
     return [super performKeyEquivalent:event];
 }
 
-- (void)editAt:(NSPoint)point size:(CGFloat)size initial:(NSString *)initial width:(CGFloat)fieldWidth {
+- (void)editAt:(NSPoint)point size:(CGFloat)size initial:(NSString *)initial width:(CGFloat)fieldWidth hint:(NSString *)hint {
     NSSize view = self.bounds.size;
     CGFloat w = MIN(fieldWidth > 0 ? fieldWidth : 360, view.width - 16);
     CGFloat h = MAX(36, size * 1.6 + 8);
@@ -189,12 +190,12 @@ static NSString *keyName(NSEvent *e) {
     _input = [[NSTextField alloc] initWithFrame:rect];
     _input.font = [NSFont systemFontOfSize:MAX(13, size) weight:NSFontWeightSemibold];
     _input.stringValue = initial ?: @"";
-    _input.placeholderString = fieldWidth > 0 ? @"色值" : @"输入文字，回车确认";
+    _input.placeholderString = hint ?: fieldWidth > 0 ? @"色值" : @"输入文字，回车确认";
     _input.delegate = self;
     _input.usesSingleLineMode = YES;
     _input.maximumNumberOfLines = 1;
     _input.bezelStyle = NSTextFieldRoundedBezel;
-    [_input setAccessibilityLabel:fieldWidth > 0 ? @"标注色值" : @"标注文字"];
+    [_input setAccessibilityLabel:hint ?: fieldWidth > 0 ? @"标注色值" : @"标注文字"];
     [self addSubview:_input];
     [self.window makeFirstResponder:_input];
     // Reusing the active field editor must not start a second editing session. On a
@@ -202,7 +203,7 @@ static NSString *keyName(NSEvent *e) {
     if (initial.length) _input.currentEditor.selectedRange = NSMakeRange(0, initial.length);
 }
 
-- (void)endInput:(BOOL)accept {
+- (void)endInput:(BOOL)accept entered:(BOOL)entered {
     NSTextField *input = _input;
     if (!input) return;
     _input = nil;
@@ -210,28 +211,31 @@ static NSString *keyName(NSEvent *e) {
     NSString *text = accept ? input.stringValue : nil;
     [self.window makeFirstResponder:self];
     [input removeFromSuperview];
-    emitRegion(_token, RG_TEXT, .text = text.UTF8String);
+    emitRegion(_token, RG_TEXT, entered ? RG_ENTERED : 0, .text = text.UTF8String);
 }
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)selector {
     if (view.hasMarkedText) return NO;
-    if (selector == @selector(cancelOperation:)) { [self endInput:NO]; return YES; }
+    if (selector == @selector(cancelOperation:)) { [self endInput:NO entered:NO]; return YES; }
     if (selector == @selector(insertNewline:) || selector == @selector(insertTab:)) {
-        [self endInput:YES];
+        [self endInput:YES entered:selector == @selector(insertNewline:)];
         return YES;
     }
     return NO;
 }
 
 - (void)controlTextDidEndEditing:(NSNotification *)notification {
-    if (notification.object == _input) [self endInput:YES];
+    if (notification.object == _input) [self endInput:YES entered:NO];
 }
 
 
 - (void)windowDidBecomeKey:(NSNotification *)notification {
     if (!_input && self.window.firstResponder == self.window) [self.window makeFirstResponder:self];
 }
-- (void)windowDidResignKey:(NSNotification *)notification { emitRegion(_token, RG_CANCEL_DRAG); }
+- (void)windowDidResignKey:(NSNotification *)notification {
+    // A quiet overlay never made this application active, so only the keyboard tells that the user went elsewhere.
+    emitRegion(_token, _quiet ? RG_BLUR : RG_CANCEL_DRAG);
+}
 - (BOOL)windowShouldClose:(NSWindow *)sender { emitRegion(_token, RG_CANCEL); return NO; }
 @end
 
@@ -242,6 +246,7 @@ static NSString *keyName(NSEvent *e) {
 @property NSRunningApplication *previousApplication;
 @property BOOL hidden;
 @property BOOL interrupted;
+@property BOOL quiet;
 - (void)begin:(BOOL)synthetic;
 - (void)dispose;
 @end
@@ -313,7 +318,8 @@ static CGImageRef testImage(void) CF_RETURNS_RETAINED {
 }
 
 - (void)show:(NSRect)frame {
-    PinleafRegionPanel *panel = [[PinleafRegionPanel alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless
+    PinleafRegionPanel *panel = [[PinleafRegionPanel alloc] initWithContentRect:frame
+        styleMask:NSWindowStyleMaskBorderless | (_quiet ? NSWindowStyleMaskNonactivatingPanel : 0)
         backing:NSBackingStoreBuffered defer:NO];
     if (!panel) { emitRegion(_token, RG_FAIL, .text = "无法打开截图窗口。"); return; }
     _panel = panel;
@@ -331,6 +337,7 @@ static CGImageRef testImage(void) CF_RETURNS_RETAINED {
         NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
     PinleafRegionView *view = [[PinleafRegionView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
     view.token = _token;
+    view.quiet = _quiet;
     [view setAccessibilityLabel:@"拖动框选，回车确认，Esc 取消。"];
     panel.contentView = view;
     panel.delegate = view;
@@ -340,12 +347,13 @@ static CGImageRef testImage(void) CF_RETURNS_RETAINED {
 #ifdef PINLEAF_HIDDEN_TEST
     panel.ignoresMouseEvents = YES;
 #else
-    if (!NSApp.active) [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(activated:)
+    if (!_quiet && !NSApp.active) [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(activated:)
         name:NSApplicationDidBecomeActiveNotification object:NSApp];
     [panel makeKeyAndOrderFront:nil];
     // Pinleaf has no main window. Only request foreground activation after the
     // user's frame has been frozen and its keyboard target is ready for Esc.
-    if (!NSApp.active && NSApp.activationPolicy == NSApplicationActivationPolicyAccessory)
+    if (_quiet) [panel makeFirstResponder:view];
+    else if (!NSApp.active && NSApp.activationPolicy == NSApplicationActivationPolicyAccessory)
         [NSApp activateIgnoringOtherApps:YES];
     else [NSApp activate];
     [NSCursor.crosshairCursor set];
@@ -461,13 +469,14 @@ static CGImageRef testImage(void) CF_RETURNS_RETAINED {
 }
 @end
 
-void pinleaf_region_begin(int token, int synthetic, RegionCallback callback) {
+void pinleaf_region_begin(int token, int mode, RegionCallback callback) {
     regionCallback = callback;
     if (@available(macOS 14.0, *)) {
         PinleafRegionController *controller = [PinleafRegionController new];
         controller.token = token;
+        controller.quiet = (mode & RG_QUIET) != 0;
         active = controller;
-        [controller begin:synthetic];
+        [controller begin:(mode & RG_SYNTHETIC) != 0];
     } else emitRegion(token, RG_UNAVAILABLE, .text = "需要 macOS 14 或更高版本。");
 }
 
@@ -482,9 +491,11 @@ void pinleaf_region_invalidate(int token) {
     if (active.token == token) active.panel.contentView.needsDisplay = YES;
 }
 
-void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial, double fieldWidth) {
+void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial, double fieldWidth,
+                          const char *hint) {
     if (active.token == token) [(PinleafRegionView *)active.panel.contentView editAt:NSMakePoint(x, y) size:fontSize
-        initial:initial ? [NSString stringWithUTF8String:initial] : nil width:fieldWidth];
+        initial:initial ? [NSString stringWithUTF8String:initial] : nil width:fieldWidth
+        hint:hint ? [NSString stringWithUTF8String:hint] : nil];
 }
 
 void pinleaf_region_visible(int token, int visible) {

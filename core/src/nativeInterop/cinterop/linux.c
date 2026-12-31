@@ -39,7 +39,7 @@ static gboolean paint(GtkWidget *widget, cairo_t *cr, gpointer id) {
     return TRUE;
 }
 
-static void finish_input(gboolean accept) {
+static void finish_input(gboolean accept, gboolean entered) {
     GtkWidget *entry = region.entry;
     if (!entry) return;
     region.entry = NULL;
@@ -47,7 +47,7 @@ static void finish_input(gboolean accept) {
     gchar *text = accept ? g_strdup(gtk_entry_get_text(GTK_ENTRY(entry))) : NULL;
     gtk_widget_destroy(entry);
     gtk_widget_grab_focus(region.canvas);
-    emitRegion(region.token, RG_TEXT, .text = text);
+    emitRegion(region.token, RG_TEXT, entered ? RG_ENTERED : 0, .text = text);
     g_free(text);
 }
 
@@ -56,7 +56,7 @@ static gboolean button(GtkWidget *widget, GdkEventButton *e, gpointer id) {
     if (region.entry) {
         if (e->type != GDK_BUTTON_PRESS) return TRUE;
         gboolean channel = region.channel;
-        finish_input(e->button == 1 || e->button == 3);
+        finish_input(e->button == 1 || e->button == 3, FALSE);
         if (!channel || !live(id) || e->button != 1) return TRUE;
     }
     if (e->button == 2 && e->type == GDK_BUTTON_PRESS) {
@@ -150,7 +150,7 @@ static gboolean key_press(GtkWidget *widget, GdkEventKey *e, gpointer id) {
     }
     if (region.entry) {
         if (e->keyval != GDK_KEY_Escape || region.preedit) return FALSE;
-        finish_input(FALSE);
+        finish_input(FALSE, FALSE);
         return TRUE;
     }
     char buf[2];
@@ -188,13 +188,14 @@ static void changed(GdkScreen *screen, gpointer id) {
     if (live(id)) emitRegion(region.token, RG_CANCEL);
 }
 static void commit_text(GtkEntry *entry, gpointer id) {
-    if (live(id) && GTK_WIDGET(entry) == region.entry && !region.preedit) finish_input(TRUE);
+    if (live(id) && GTK_WIDGET(entry) == region.entry && !region.preedit) finish_input(TRUE, TRUE);
 }
 static void preedit(GtkEntry *entry, const gchar *text, gpointer id) {
     if (live(id) && GTK_WIDGET(entry) == region.entry) region.preedit = text && *text;
 }
 
-void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial, double fieldWidth) {
+void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial, double fieldWidth,
+                          const char *hint) {
     if (region.token != token || region.entry) return;
     region.channel = fieldWidth > 0;
     GtkWidget *input = region.entry = gtk_entry_new();
@@ -202,7 +203,7 @@ void pinleaf_region_input(int token, double x, double y, double fontSize, const 
     int height = gtk_widget_get_allocated_height(region.canvas);
     int w = MIN(fieldWidth > 0 ? (int)ceil(fieldWidth) : 360, width - 16);
     int h = MAX(38, (int)ceil(1.55 * fontSize + 10));
-    gtk_entry_set_placeholder_text(GTK_ENTRY(input), fieldWidth > 0 ? "色值" : "输入文字，回车确认");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(input), hint ? hint : fieldWidth > 0 ? "色值" : "输入文字，回车确认");
     gtk_entry_set_max_length(GTK_ENTRY(input), 200);
     if (initial) gtk_entry_set_text(GTK_ENTRY(input), initial);
     gtk_entry_set_width_chars(GTK_ENTRY(input), 1);
@@ -478,7 +479,7 @@ static void request_portal(void) {
         NULL, portal_started, id);
 }
 
-void pinleaf_region_begin(int token, int synthetic, RegionCallback callback) {
+void pinleaf_region_begin(int token, int mode, RegionCallback callback) {
     regionCallback = callback;
     region = (LeafRegion){ .token = token, .cursor = -1 };
     GdkDisplay *display = gdk_display_get_default();
@@ -505,7 +506,7 @@ void pinleaf_region_begin(int token, int synthetic, RegionCallback callback) {
     gdk_monitor_get_geometry(monitor, &region.bounds);
     for (int i = 0; i < gdk_display_get_n_monitors(display); i++)
         if (gdk_display_get_monitor(display, i) == monitor) region.monitor = i;
-    if (synthetic) { frame(NULL); return; }
+    if (mode & RG_SYNTHETIC) { frame(NULL); return; }
     region.bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
     if (region.bus) {
         region.lock_signal = g_dbus_connection_signal_subscribe(region.bus, NULL, NULL, "ActiveChanged",

@@ -77,7 +77,7 @@ static bool paint(HWND hwnd, int token) {
     return drawn && SUCCEEDED(result);
 }
 
-static void endText(bool accept) {
+static void endText(bool accept, bool entered = false) {
     HWND field = state.edit;
     if (!field) return;
     int token = state.token;
@@ -94,7 +94,7 @@ static void endText(bool accept) {
     state.font = nullptr;
     state.composing = false;
     SetFocus(state.window);
-    regionKey(token, RG_TEXT, accept ? utf8 : nullptr);
+    regionKey(token, RG_TEXT, accept ? utf8 : nullptr, entered ? RG_ENTERED : 0);
 }
 
 static LRESULT CALLBACK editProc(HWND hwnd, UINT msg, WPARAM key, LPARAM data, UINT_PTR, DWORD_PTR tag) {
@@ -102,14 +102,15 @@ static LRESULT CALLBACK editProc(HWND hwnd, UINT msg, WPARAM key, LPARAM data, U
         if (msg == WM_IME_STARTCOMPOSITION) state.composing = true;
         if (msg == WM_IME_ENDCOMPOSITION) state.composing = false;
         if (msg == WM_KEYDOWN && !state.composing && (key == VK_RETURN || key == VK_ESCAPE || key == VK_TAB)) {
-            endText(key != VK_ESCAPE);
+            endText(key != VK_ESCAPE, key == VK_RETURN);
             return 0;
         }
     }
     return DefSubclassProc(hwnd, msg, key, data);
 }
 
-void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial, double fieldWidth) {
+void pinleaf_region_input(int token, double x, double y, double fontSize, const char *initial, double fieldWidth,
+                          const char *hint) {
     if (state.token != token || state.edit) return;
     RECT area = {};
     GetClientRect(state.window, &area);
@@ -131,7 +132,9 @@ void pinleaf_region_input(int token, double x, double y, double fontSize, const 
         FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
     SendMessageW(edit, WM_SETFONT, (WPARAM)state.font, TRUE);
     SendMessageW(edit, EM_SETLIMITTEXT, 200, 0);
-    SendMessageW(edit, EM_SETCUEBANNER, TRUE, (LPARAM)(fieldWidth > 0 ? L"色值" : L"输入文字，回车确认"));
+    wchar_t cue[128] = {};
+    if (hint) MultiByteToWideChar(CP_UTF8, 0, hint, -1, cue, 128);
+    SendMessageW(edit, EM_SETCUEBANNER, TRUE, (LPARAM)(hint ? cue : fieldWidth > 0 ? L"色值" : L"输入文字，回车确认"));
     if (initial && *initial) {
         wchar_t line[202] = {};
         if (MultiByteToWideChar(CP_UTF8, 0, initial, -1, line, 202)) SetWindowTextW(edit, line);
@@ -351,11 +354,11 @@ static bool freezeDesktop(int token, RECT bounds) {
     return ok;
 }
 
-void pinleaf_region_begin(int token, int synthetic, RegionCallback callback) {
+void pinleaf_region_begin(int token, int mode, RegionCallback callback) {
     regionCallback = callback;
     state = {};
     state.token = token;
-    state.synthetic = synthetic != 0;
+    state.synthetic = (mode & RG_SYNTHETIC) != 0;
     HMONITOR display = nullptr;
     if (state.synthetic) {
         // Frozen input belongs to the caller. An inactive desktop needs no connection to

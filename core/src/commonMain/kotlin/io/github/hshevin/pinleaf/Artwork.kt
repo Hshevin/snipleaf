@@ -3,12 +3,14 @@ package io.github.hshevin.pinleaf
 import io.github.hshevin.marki.*
 import kotlin.math.min
 
-internal val ink = Rgba(29, 34, 42)
-internal val white = Rgba(246, 249, 252)
-internal val mint = Rgba(98, 229, 182)
-internal val muted = Rgba(178, 190, 201)
-internal val darkMint = Rgba(12, 58, 49)
-internal val line = Rgba(255, 255, 255, 38)
+/** Chosen when a session starts. There is only ever one overlay. */
+internal var skin = Skin.Leaf
+internal val ink get() = skin.panel
+internal val white get() = skin.text
+internal val mint get() = skin.accent
+internal val muted get() = skin.muted
+internal val darkMint get() = skin.onAccent
+internal val line get() = skin.line
 
 internal fun roundRect(b: Rect, radius: Double): VectorPath {
     val r = min(radius, min(b.w, b.h) / 2).coerceAtLeast(0.0)
@@ -28,7 +30,7 @@ internal fun roundRect(b: Rect, radius: Double): VectorPath {
 }
 
 internal fun Canvas.panel(b: Rect, radius: Double = 12.0) {
-    for (i in 4 downTo 1) fill(roundRect(b.translate(0.0, i * .72).outset(i * 1.13), radius + i), Rgba(0, 10, 18, 12))
+    if (skin.shadow) for (i in 4 downTo 1) fill(roundRect(b.translate(0.0, i * .72).outset(i * 1.13), radius + i), Rgba(0, 10, 18, 12))
     fill(roundRect(b, radius), ink)
     stroke(roundRect(b.outset(-.5), radius - .5), line, 1.0)
 }
@@ -204,9 +206,9 @@ fun Canvas.brand(size: Double, mac: Boolean = false, template: Boolean = false) 
             clipped(shape) {
                 for (j in 0..99) fill(Rect(0.0, j.toDouble(), 100.0, 1.05), Rgba(15, 104, 102, 190 - j * 17 / 10))
             }
-            stroke(roundRect(Rect(1.0, 1.0, 98.0, 98.0), 22.0), white.withAlpha(50), 1.3)
+            stroke(roundRect(Rect(1.0, 1.0, 98.0, 98.0), 22.0), Skin.Leaf.text.withAlpha(50), 1.3)
         }
-        val c = if (template) Rgba(0, 0, 0) else white
+        val c = if (template) Rgba(0, 0, 0) else Skin.Leaf.text
         stroke(VectorPath {
             m(19.0, 44.0); l(19.0, 27.0); quadTo(Pt(19.0, 19.0), Pt(27.0, 19.0)); l(44.0, 19.0)
             m(56.0, 81.0); l(73.0, 81.0); quadTo(Pt(81.0, 81.0), Pt(81.0, 73.0)); l(81.0, 56.0)
@@ -216,7 +218,7 @@ fun Canvas.brand(size: Double, mac: Boolean = false, template: Boolean = false) 
             cubicTo(Pt(28.0, 27.0), Pt(58.0, 32.0), Pt(77.0, 23.0))
             cubicTo(Pt(72.0, 52.0), Pt(67.0, 73.0), Pt(39.0, 66.0))
             l(58.0, 42.0); close()
-        }, if (template) c else mint)
+        }, if (template) c else Skin.Leaf.accent)
         if (!template) fill(VectorPath {
             m(34.0, 61.0)
             cubicTo(Pt(28.0, 27.0), Pt(58.0, 32.0), Pt(77.0, 23.0))

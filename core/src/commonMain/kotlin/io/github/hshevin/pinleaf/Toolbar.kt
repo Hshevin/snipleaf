@@ -44,7 +44,7 @@ class Toolbar(val frame: Rect, val palette: Rect?, val cells: List<Cell>, val di
         private const val GAP = 10.0
         private const val SEPARATOR = 10.0
 
-        private fun place(safe: Rect, crop: Rect, width: Double, height: Double): Rect {
+        internal fun place(safe: Rect, crop: Rect, width: Double, height: Double): Rect {
             val x = crop.right - width
             fun at(left: Double, top: Double) = Rect(left, top, width, height).inside(safe)
             if (crop.bottom + GAP + height <= safe.bottom) return at(x, crop.bottom + GAP)
@@ -68,10 +68,19 @@ class Toolbar(val frame: Rect, val palette: Rect?, val cells: List<Cell>, val di
             }.thenBy { it.intersection(crop)?.let { overlap -> overlap.w * overlap.h } ?: 0.0 })
         }
 
-        fun layout(view: Rect, crop: Rect, open: Boolean, confirmLabel: String? = null, custom: Boolean = false): Toolbar {
-            val items = if (confirmLabel == null) Action.entries else Action.entries.filter { it != Action.PIN && it != Action.SAVE }
+        internal fun safe(view: Rect) = view.outset(-min(8.0, min(view.w, view.h) * .025))
+
+        /** Beside a host's strip there are only the drawing tools. The strip has what ends the capture. */
+        fun layout(view: Rect, crop: Rect, open: Boolean, confirmLabel: String? = null, custom: Boolean = false,
+            strip: Rect? = null,
+        ): Toolbar {
+            val items = when {
+                strip != null -> Action.entries.filter { it.group < 2 }
+                confirmLabel == null -> Action.entries
+                else -> Action.entries.filter { it != Action.PIN && it != Action.SAVE }
+            }
             val extra = if (confirmLabel == null) 26.0 else (confirmLabel.length * 13.0 + 3).coerceIn(26.0, 116.0)
-            val safe = view.outset(-min(8.0, min(view.w, view.h) * .025))
+            val safe = safe(view)
             val rows = mutableListOf<MutableList<Action>>()
             var row = mutableListOf<Action>()
             fun width(row: List<Action>, step: Double = STEP) =
@@ -92,7 +101,15 @@ class Toolbar(val frame: Rect, val palette: Rect?, val cells: List<Cell>, val di
             val step = min(STEP, max(1.0, (safe.h - PAD * 2) / rows.size))
             val content = min(safe.w, rows.maxOf { width(it, step) } + PAD * 2)
             val height = rows.size * step + 2 * PAD
-            val frame = place(safe, crop, content, height)
+            val frame = if (strip == null) place(safe, crop, content, height) else {
+                val x = strip.right - content
+                val under = Rect(x, strip.bottom + 6, content, height)
+                val over = Rect(x, strip.top - 6 - height, content, height)
+                val first = if (strip.top >= crop.bottom) under else over
+                val second = if (first === under) over else under
+                fun fits(r: Rect) = r.top >= safe.top && r.bottom <= safe.bottom
+                (if (fits(first) || !fits(second)) first else second).inside(safe)
+            }
             val cells = mutableListOf<Cell>()
             val dividers = mutableListOf<Rect>()
             for ((i, items) in rows.withIndex()) {
@@ -117,7 +134,10 @@ class Toolbar(val frame: Rect, val palette: Rect?, val cells: List<Cell>, val di
                 val anchor = cells.first { it.button == Button.Command(Action.STYLE) }.box.centerX
                 val above = frame.top - ph - 6
                 val below = frame.bottom + 6
-                val py = if (below + ph > safe.bottom || frame.bottom < crop.top && above >= safe.top) above else below
+                val usual = if (below + ph > safe.bottom || frame.bottom < crop.top && above >= safe.top) above else below
+                val py = if (strip == null) usual else listOf(usual, below, above, strip.top - ph - 6, strip.bottom + 6)
+                    .firstOrNull { y -> y >= safe.top && y + ph <= safe.bottom &&
+                        (y + ph <= strip.top || y >= strip.bottom) && (y + ph <= frame.top || y >= frame.bottom) } ?: usual
                 val box = Rect(anchor - pw / 2, py, pw, ph).inside(safe)
                 for (i in colors.indices) cells += Cell(Button.Color(i), Rect(box.x + PAD + slot * i, box.y + 4, slot, ph - 8))
                 if (custom) cells += Cell(Button.Custom, Rect(box.x + PAD + colors.size * slot, box.y + 4, slot, ph - 8))

@@ -5,7 +5,7 @@ import kotlin.math.*
 
 private val shade = Rgba(6, 15, 23, 96)
 
-internal class SizeBadge(view: Viewport, area: Crop, bar: Toolbar?) {
+internal class SizeBadge(view: Viewport, area: Crop, bar: Toolbar?, strip: Rect? = null) {
     val text = "${area.width} × ${area.height}"
     private val positions: List<Rect>
     init {
@@ -28,7 +28,8 @@ internal class SizeBadge(view: Viewport, area: Crop, bar: Toolbar?) {
             options += Rect(box.right + 16, box.y, width, 25.0)
         }
         positions = options.map { it.inside(safe) }.filter { candidate ->
-            bar?.frame?.outset(2.0)?.intersects(candidate) != true && bar?.palette?.intersects(candidate) != true
+            bar?.frame?.outset(2.0)?.intersects(candidate) != true && bar?.palette?.intersects(candidate) != true &&
+                strip?.outset(2.0)?.intersects(candidate) != true
         }.sortedBy { it.intersection(box)?.let { r -> r.w * r.h } ?: 0.0 }
     }
     fun at(pointer: Pt?) = positions.firstOrNull { pointer == null || it.distanceTo(pointer) > 6.0 }
@@ -67,13 +68,13 @@ internal fun Editor.paintOverlay(canvas: Canvas, density: Double) = with(canvas)
         }
         restore()
         stroke(roundRect(box.outset(1.0), 0.0), Rgba(3, 35, 37, 180), 2.5)
-        stroke(roundRect(box.outset(.55), 0.0), mint, 1.4)
+        stroke(roundRect(box.outset(.55), 0.0), skin.outline, 1.4)
         if (!drawing && !adjusting && !hideTools) for (edge in Edge.entries) {
             if (!edge.visible(box)) continue
             val p = edge.grip(box)
             val dot = Rect(p.x - 3.5, p.y - 3.5, 7.0, 7.0)
-            fill(roundRect(dot.outset(1.0), 2.5), darkMint)
-            fill(roundRect(dot, 1.7), white)
+            fill(roundRect(dot.outset(1.0), 2.5), skin.gripEdge)
+            fill(roundRect(dot, 1.7), skin.grip)
         }
         editFrame?.draw(this, view)
         for (point in chain) {
@@ -88,6 +89,7 @@ internal fun Editor.paintOverlay(canvas: Canvas, density: Double) = with(canvas)
             fixed(info.text, label, 12.0, white, true)
         }
         if (bar != null) paintBar(bar, this@paintOverlay)
+        if (strip != null) host?.paint(this, pointer)
     }
     picker?.let { it.paint(canvas, view, checkNotNull(selection), density); return@with }
     replay?.let {
@@ -98,7 +100,7 @@ internal fun Editor.paintOverlay(canvas: Canvas, density: Double) = with(canvas)
         }
     }
     if (magnifying) pointer?.let { p ->
-        if (view.image.contains(p) && toolbar?.covers(p) != true) {
+        if (view.image.contains(p) && toolbar?.covers(p) != true && (strip == null || host?.cursor(p) == null)) {
             pixelLens(source, view.pixel(p), p, bounds, rgb, copied)
             if (precision) {
                 val cross = VectorPath {

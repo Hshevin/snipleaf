@@ -24,7 +24,7 @@ private class NativeOverlay : OverlayHost {
         }
         session = run
         current = this
-        pinleaf_region_begin(token, if (synthetic) 1 else 0, staticCFunction { event: CPointer<RegionEvent>? ->
+        pinleaf_region_begin(token, (if (synthetic) 1 else 0) or (if (run.quiet) 2 else 0), staticCFunction { event: CPointer<RegionEvent>? ->
             val host = current
             if (event == null || host == null) 0 else host.receive(event.pointed)
         })
@@ -63,7 +63,7 @@ private class NativeOverlay : OverlayHost {
                         RG_CANCEL_DRAG -> { editor.interrupt(); Effect.None }
                         RG_UP -> editor.up(point, mods)
                         RG_KEY -> editor.key(text?.toKString().orEmpty(), mods)
-                        RG_TEXT -> editor.finishInput(text?.toKString())
+                        RG_TEXT -> editor.finishInput(text?.toKString(), has(RG_ENTERED))
                         else -> Effect.None
                     }
                 }.ordinal
@@ -83,7 +83,7 @@ private class NativeOverlay : OverlayHost {
     }
     override fun invalidate() = pinleaf_region_invalidate(token)
     override fun input(request: Effect.Input) = with(request) {
-        pinleaf_region_input(token, at.x, at.y, size, initial, fieldWidth)
+        pinleaf_region_input(token, at.x, at.y, size, initial, fieldWidth, hint)
     }
     override fun visible(value: Boolean) = pinleaf_region_visible(token, if (value) 1 else 0)
 }
