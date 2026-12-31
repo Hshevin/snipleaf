@@ -124,9 +124,9 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
     }
 
     private var lastLayout: Layout? = null
-    private fun layout(): Layout? {
+    private fun layout(hidden: Boolean = hideTools): Layout? {
         val area = crop ?: return null
-        if (adjusting || drawing || typing != null || hideTools || picker != null) return null
+        if (adjusting || drawing || typing != null || hidden || picker != null) return null
         val cached = lastLayout
         if (cached != null && cached.view === view && cached.crop == area && cached.palette == palette &&
             (host == null || cached.size == host.size && cached.tools == host.tools)) return cached
@@ -409,7 +409,11 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
     }
 
     private fun hosted(effect: Effect): Effect {
-        if (effect is Effect.Input) noting = true
+        if (effect is Effect.Input) {
+            noting = true
+            hideTools = false
+        }
+        if (effect == Effect.Copy) finishChain()
         return effect
     }
 
@@ -540,7 +544,8 @@ class Editor(val source: RasterImage, width: Double, height: Double, initial: St
     fun key(key: String, mods: Mods = Mods()): Effect {
         if (typing != null || noting) return Effect.None
         picker?.let { return panelEffect(it, it.key(key, mods)) }
-        if (strip != null && drag == null) host?.key(key, mods)?.let { return hosted(it) }
+        // The host's keys work while its strip is hidden. The layout tells it where the strip is.
+        if (host != null && drag == null && layout(hidden = false) != null) host.key(key, mods)?.let { return hosted(it) }
         if (key == "escape") {
             if (palette && confirmLabel != null) { palette = false; keyboard = null; return Effect.None }
             return Effect.Cancel

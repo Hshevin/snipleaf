@@ -24,12 +24,26 @@ private class Strip : HostBar {
         at.x > frame.right - 60 -> Effect.Copy
         else -> Effect.None
     }
-    override fun key(name: String, mods: Mods) = if (name == "c" && mods.primary) Effect.Copy else null
+    val keys = mutableListOf<String>()
+    override fun key(name: String, mods: Mods): Effect? {
+        keys += name
+        return when {
+            name == "c" && mods.primary -> Effect.Copy
+            name == "n" -> Effect.Input(frame.topLeft, 13.0, note, 190.0, "写一句")
+            else -> null
+        }
+    }
     override fun text(value: String?, entered: Boolean): Effect {
         if (value != null) note = value
         return if (entered) Effect.Copy else Effect.None
     }
     override fun interrupt() { interrupted++ }
+    var lent: RasterImage? = null
+    var ended = false
+    override fun confirmed(image: RasterImage) {
+        assertFalse(ended || image.isClosed)
+        lent = image
+    }
 }
 
 class HostBarTest {
@@ -110,6 +124,39 @@ class HostBarTest {
         assertEquals(Effect.Copy, e.click(Pt(bar.frame.right - 10, bar.frame.centerY)))
     }
 
+    @Test fun theHostKeepsItsKeysWhileTheStripIsHidden() = editor().use { e ->
+        e.choose()
+        e.key("h")
+        assertNull(e.strip)
+        e.key("right")
+        bar.keys.clear()
+        assertEquals(Effect.Copy, e.key("c", Mods(primary = true)))
+        assertEquals(listOf("c"), bar.keys)
+        // A field needs the strip behind it, where the selection is now.
+        val request = assertIs<Effect.Input>(e.key("n"))
+        assertEquals(request.at, assertNotNull(e.strip).topLeft)
+        assertEquals(Effect.None, e.finishInput(null))
+    }
+
+    @Test fun aLineThatIsNotFinishedIsInTheConfirmedPicture() = editor().use { e ->
+        e.choose()
+        for (confirm in listOf<() -> Effect>(
+            { e.click(Pt(bar.frame.right - 10, bar.frame.centerY)) },
+            { e.key("c", Mods(primary = true)) },
+        )) {
+            val before = e.marks.size
+            e.key("l")
+            assertEquals(Action.LINE, e.tool)
+            e.click(Pt(100.0, 100.0)); e.click(Pt(180.0, 150.0))
+            assertEquals(2, e.chain.size)
+            assertNotNull(e.strip)
+            assertEquals(Effect.Copy, confirm())
+            assertTrue(e.chain.isEmpty())
+            assertEquals(before + 1, e.marks.size)
+            e.key("l")
+        }
+    }
+
     @Test fun theConfirmedAreaIsInDesktopUnits() {
         val results = mutableListOf<CaptureResult>()
         val queue = ArrayDeque<() -> Unit>()
@@ -121,7 +168,7 @@ class HostBarTest {
                 run.event { it.up(Pt(120.0, 95.0)) }
                 run.event { it.key("enter") }
             }
-            override fun end() {}
+            override fun end() { bar.ended = true }
             override fun invalidate() {}
             override fun input(request: Effect.Input) {}
             override fun visible(value: Boolean) {}
@@ -129,6 +176,7 @@ class HostBarTest {
         CaptureRun("确认", null, null, host, { results += it }, queue::addLast, bar).start()
         while (queue.isNotEmpty()) queue.removeFirst()()
         val done = assertIs<CaptureResult.Confirmed>(results.single())
+        assertSame(done.image, bar.lent)
         done.image.use { assertEquals(200, it.width) }
         assertEquals(Rect(-1240.0, 170.0, 200.0, 120.0), done.area)
     }

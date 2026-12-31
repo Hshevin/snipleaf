@@ -181,7 +181,10 @@ internal class CaptureRun(
         var handedOff = false
         try {
             val accepted = when {
-                tools == null -> true
+                tools == null -> {
+                    bar?.confirmed(result)
+                    true
+                }
                 effect == Effect.Pin -> {
                     tools.placement = area
                     true

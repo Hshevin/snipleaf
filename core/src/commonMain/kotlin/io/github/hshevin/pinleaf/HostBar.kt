@@ -41,4 +41,9 @@ interface HostBar {
     /** Null when the field was given up. [entered] tells Return from a click elsewhere. */
     fun text(value: String?, entered: Boolean): Effect
     fun interrupt()
+    /**
+     * The confirmed picture, lent for the length of this call, while the overlay still has the keyboard.
+     * On Wayland the clipboard can only be claimed now. The capture ends in any case.
+     */
+    fun confirmed(image: RasterImage) {}
 }
