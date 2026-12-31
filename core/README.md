@@ -44,6 +44,9 @@ val session: CaptureSession = captureRegion(confirmLabel = "做成卡片") { res
 - 快捷键为 R 矩形、A 箭头、L 直线或折线、B 画笔、T 文字、M 马赛克、V 移动、I 样式、Z/Y 撤销重做、H 收起工具条。原生文字框中回车提交文字，Esc 放弃文字。选区回车或双击确认，Esc 取消。嵌入模式隐藏另存和贴图，快捷保存、中键贴图、复制色值与截图回放也不会触发操作。
 - 框选前或拖动中可用 WASD 逐个原图像素微移准星。按住 Alt 或 Option 可手动查看放大镜，Shift 切换 RGB 与 HEX。选区内用 ⌘ 或 Ctrl 点选标注，或撤销再重做，随后拖动手柄修改。E 修改选中文字，四角缩放，圆点旋转，按住 Shift 拖角回正。右键可先结束当前图形。
 - 区域窗标题为“Pinleaf · 截图”。系统取屏以指针所在屏幕为准，源图等比居中适应窗口。坐标原点在客户区左上。原图选区使用物理像素半开区间。指针拖到屏幕最右或最下时，边界会贴到图像的末端。方向键每次 1 像素，Shift 加速，主修饰键调整右下边，Alt 调整左上边。
+- 宿主想用自己的操作条时，实现 [HostBar](src/commonMain/kotlin/io/github/hshevin/pinleaf/HostBar.kt) 并调用 `captureRegion(bar)`。Pinleaf 负责把条放在选区旁边、转发指针和按键、在 `Effect.Input` 时打开原生输入框。宿主负责画条、保存选择和配色（`Skin`）。标注工具在 `bar.tools` 为真时另起一行显示，不含确认和取消。确认后从条里读回选择。
+- 带 `HostBar` 的截图是安静的。Mac 上不激活宿主，也不会把宿主的窗口带到前面，键盘离开覆盖层时取消。Windows 和 Linux 结束后把前台还给原来的窗口。
+- `Confirmed.area` 是选区在桌面上的位置，单位与系统窗口坐标相同（Mac 的 y 为 AppKit 坐标取负），可用来判断截的是哪个窗口。
 - 独立应用显式启用 `captureForDesktop` 与 `DesktopTools`，保存和复制由应用宿主处理。普通嵌入方直接使用 `captureRegion`。
 - `DesktopTools` 可提供 `quickSave`、`copyColor` 和 `cancelOnBlur`。快捷保存失败时保留编辑状态。回放缓存默认为零，由独立应用在输出真正成功后调用 `replay.remember`，只接收已合成的选区副本，退出时由独立应用关闭。默认嵌入不创建回放缓存，AppKit / GTK / Win32 的控制权始终留在宿主。
 
