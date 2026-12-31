@@ -111,7 +111,6 @@ internal class CaptureRun(
         require(width > 0 && height > 0 && scale > 0)
         val image = frozen ?: source()
         frozen = null
-        skin = bar?.skin ?: Skin.Leaf
         this.origin = origin
         this.scale = scale
         try { editor = Editor(image, width, height, tools?.style ?: Style(), label, tools?.colorPanel, bar) }

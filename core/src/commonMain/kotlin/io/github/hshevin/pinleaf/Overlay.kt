@@ -38,6 +38,7 @@ internal class SizeBadge(view: Viewport, area: Crop, bar: Toolbar?, strip: Rect?
 fun Editor.paint(canvas: Canvas) = paintOverlay(canvas, 1.0)
 
 internal fun Editor.paintOverlay(canvas: Canvas, density: Double) = with(canvas) {
+    skin = host?.skin ?: Skin.Leaf
     val bounds = view.bounds
     val image = view.image
     if (image != bounds) fill(bounds, ink)

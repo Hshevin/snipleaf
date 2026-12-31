@@ -3,7 +3,7 @@ package io.github.hshevin.pinleaf
 import io.github.hshevin.marki.*
 import kotlin.math.min
 
-/** Chosen when a session starts. There is only ever one overlay. */
+/** Of the editor that is being painted. There is only ever one overlay. */
 internal var skin = Skin.Leaf
 internal val ink get() = skin.panel
 internal val white get() = skin.text
