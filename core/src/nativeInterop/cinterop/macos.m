@@ -330,6 +330,8 @@ static CGImageRef testImage(void) CF_RETURNS_RETAINED {
     panel.hidesOnDeactivate = NO;
     panel.hasShadow = NO;
     panel.opaque = YES;
+    // The frozen screen has to replace the live one in place. AppKit would zoom a panel open.
+    panel.animationBehavior = NSWindowAnimationBehaviorNone;
     panel.backgroundColor = NSColor.blackColor;
     panel.acceptsMouseMovedEvents = YES;
     panel.level = NSPopUpMenuWindowLevel + 1;
